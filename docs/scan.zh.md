@@ -160,6 +160,7 @@ warden-mcp scan --json | jq -r '.servers[].findings[] | select(.code == "TOOL_HI
 | `same` | 你收到的就是 HISTOR 当前观察到的工具集 |
 | `different` | HISTOR 从未见过这个工具集：它在最近一次每日抓取之后发生了变化，或者服务器给你的内容与给公开爬虫的不同。对于软件包，还可能是：它的工具取决于你的机器上有什么（见上文）。以仅作建议的发现 `HISTOR_UNSEEN_TOOLSET` 报告 |
 | `previously-observed` | HISTOR 以前见过、但不是当前的工具集。仅作建议的发现 `HISTOR_OLDER_TOOLSET` |
+| `same-other-revision` | 服务器在 MCP 2026-07-28 中列出的定义与 `initialize` 之后不同；您的工具集是 HISTOR 在握手后读取到的那一份。无发现 |
 | `not-listed`、`not-observed` | HISTOR 不认识这个端点，或尚未成功读取过它 |
 
 如果你拿到的工具集是服务器发布者在其注册表条目中声明的工具集（[发布者如何声明工具集](https://github.com/alexar76/histor/blob/main/docs/api.zh.md)），例如启动器在其程序已安装的机器上给出的工具，发现会是 `HISTOR_DECLARED_TOOLSET` 而不是 `HISTOR_UNSEEN_TOOLSET`：low，当 HISTOR 没有自己的工具集时为 info，并附上发布者原话写的条件。这是发布者的说法，不是观测，其他所有检查仍会读取这些工具。

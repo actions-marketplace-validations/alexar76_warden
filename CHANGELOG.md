@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`scan --histor`: the answer `same-other-revision` is known.** A server that answers MCP 2026-07-28 and the
+  `initialize` handshake can list other definitions in each (a wrapped `outputSchema`, another `$schema`, more or
+  fewer tools). HISTOR's log holds the 2026-07-28 reading, so until now a scan that read such a server after a
+  handshake was told `different` and reported `HISTOR_UNSEEN_TOOLSET`. HISTOR now keeps the handshake reading
+  beside its log and answers `same-other-revision` for it; the scan reports no finding for that answer. Releases
+  before this one already treat it that way: only the documented list of answers is new.
+
 ## 0.40.0 — 2026-11-26 (the stdio MCP server answers MCP 2026-07-28)
 
 - **The stdio MCP server also speaks MCP 2026-07-28.** That revision has no `initialize`: a request states its

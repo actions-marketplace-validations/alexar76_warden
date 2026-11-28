@@ -11,14 +11,16 @@
  * private server advertises. The answer is signed by the log and says `same`,
  * `different` (you were served something the log never saw: a targeted
  * definition, or a change the crawl has not reached yet), `previously-observed`
- * (a set the log saw earlier: stale or rolled back), or that the server is not
- * listed / not observed. When the set is one the publisher declares in its
+ * (a set the log saw earlier: stale or rolled back), `same-other-revision` (the
+ * server lists other definitions in MCP 2026-07-28 than after `initialize`, and
+ * this set is what the log's crawler read after a handshake: no finding), or
+ * that the server is not listed / not observed. When the set is one the publisher declares in its
  * registry entry, the answer says so in `declared`.
  */
 export const DEFAULT_HISTOR_URL = 'https://histor.modelmarket.dev';
 export const HISTOR_RESPONSE_BYTES = 256 * 1024;
 
-export type HistorMatch = 'same' | 'different' | 'previously-observed' | 'not-listed' | 'not-observed' | 'no-digest' | 'undigestible';
+export type HistorMatch = 'same' | 'different' | 'previously-observed' | 'same-other-revision' | 'not-listed' | 'not-observed' | 'no-digest' | 'undigestible';
 
 export interface HistorQuery {
   endpoint?: string;

@@ -160,6 +160,7 @@ Un servidor stdio que arranca desde el registro público de npm o PyPI (`npx`, `
 | `same` | Te sirvieron el conjunto que HISTOR observa ahora |
 | `different` | HISTOR nunca vio este conjunto: cambió después del último rastreo diario, o el servidor te sirve algo que no sirve al rastreador público. Para un paquete, también: sus herramientas dependen de lo que tiene tu máquina (ver arriba). Se informa como hallazgo consultivo `HISTOR_UNSEEN_TOOLSET` |
 | `previously-observed` | Un conjunto que HISTOR vio antes, no el actual. Hallazgo consultivo `HISTOR_OLDER_TOOLSET` |
+| `same-other-revision` | El servidor enumera en MCP 2026-07-28 otras definiciones que tras `initialize`; la suya es la lista que HISTOR leyó tras un saludo. Sin hallazgo |
 | `not-listed`, `not-observed` | HISTOR no conoce este endpoint o todavía no lo ha leído con éxito |
 
 Si el conjunto que recibiste es uno que el editor del servidor declara en su entrada del registro ([cómo declara un editor un conjunto](https://github.com/alexar76/histor/blob/main/docs/api.es.md)), por ejemplo las herramientas de un lanzador donde su programa está instalado, el hallazgo es `HISTOR_DECLARED_TOOLSET` en lugar de `HISTOR_UNSEEN_TOOLSET`: low, o info cuando HISTOR no tiene un conjunto propio, con la condición del editor en sus palabras. Es la palabra del editor, no una observación, y todas las demás comprobaciones siguen leyendo las herramientas.

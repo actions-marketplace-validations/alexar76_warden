@@ -160,6 +160,7 @@ A stdio server started from the public npm or PyPI registry (`npx`, `bunx`, `npm
 | `same` | You were served the set HISTOR currently observes |
 | `different` | HISTOR has never seen this set: it changed after the last daily crawl, or the server serves you something it does not serve the public crawler. For a package, also: its tools depend on what your machine has (see above). Reported as advisory `HISTOR_UNSEEN_TOOLSET` |
 | `previously-observed` | A set HISTOR saw earlier, not the current one. Advisory `HISTOR_OLDER_TOOLSET` |
+| `same-other-revision` | The server lists other definitions in MCP 2026-07-28 than after `initialize`; yours is the list HISTOR read after a handshake. No finding |
 | `not-listed`, `not-observed` | HISTOR does not know this endpoint, or has not read it successfully |
 
 The set you got may be one the server's publisher declares in its registry entry ([how a publisher declares a tool set](https://github.com/alexar76/histor/blob/main/docs/api.md#declaring-tool-sets-publishers)), such as a launcher's tools where its program is installed. Then the finding is `HISTOR_DECLARED_TOOLSET` instead of `HISTOR_UNSEEN_TOOLSET`: low, or info when HISTOR holds no set of its own, with the publisher's condition in its words. That is the publisher's word, not an observation, and every other check still reads the tools.

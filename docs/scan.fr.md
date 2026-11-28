@@ -160,6 +160,7 @@ Un serveur stdio lancé depuis le registre public npm ou PyPI (`npx`, `bunx`, `n
 | `same` | On vous a servi l’ensemble qu’HISTOR observe actuellement |
 | `different` | HISTOR n’a jamais vu cet ensemble : il a changé après le dernier passage quotidien, ou le serveur vous sert autre chose qu’au robot public. Pour un paquet, aussi : ses outils dépendent de ce que possède votre machine (voir plus haut). Signalé comme constat à titre consultatif uniquement `HISTOR_UNSEEN_TOOLSET` |
 | `previously-observed` | Un ensemble qu’HISTOR a vu auparavant, pas l’actuel. Constat consultatif `HISTOR_OLDER_TOOLSET` |
+| `same-other-revision` | Le serveur liste en MCP 2026-07-28 d’autres définitions qu’après `initialize` ; la vôtre est la liste qu’HISTOR a lue après une poignée de main. Aucun constat |
 | `not-listed`, `not-observed` | HISTOR ne connaît pas cet endpoint ou ne l’a encore jamais lu avec succès |
 
 Si l’ensemble reçu est un ensemble que l’éditeur du serveur déclare dans son entrée du registre ([comment un éditeur déclare un ensemble](https://github.com/alexar76/histor/blob/main/docs/api.fr.md)), par exemple les outils d’un lanceur là où son programme est installé, le constat est `HISTOR_DECLARED_TOOLSET` au lieu de `HISTOR_UNSEEN_TOOLSET` : low, ou info quand HISTOR n’a pas d’ensemble à lui, avec la condition de l’éditeur dans ses mots. C’est la parole de l’éditeur, pas une observation, et toutes les autres vérifications lisent toujours les outils.

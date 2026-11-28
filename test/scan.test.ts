@@ -278,6 +278,19 @@ describe('scan: HISTOR, privacy first', () => {
     expect(toTable(asking, dir, false)).not.toMatch(/Add --histor/);
   });
 
+  it('reports no finding when HISTOR says the set is the one it read after a handshake', async () => {
+    // A server that lists other definitions in MCP 2026-07-28 than after initialize: the log holds the
+    // 2026-07-28 reading, and HISTOR answers same-other-revision for the handshake one. Not a change.
+    const dir = tmp(), cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { mem: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory@2026.8.31'] } } }));
+    const historFetch = (async () => new Response(JSON.stringify({ match: 'same-other-revision', note: 'the handshake reading',
+      otherRevision: { protocolVersion: '2025-06-18' } }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    const report = await runScan(await parseScanArgs([cfg, '--histor', '--state-dir', join(dir, 's')], {}), { fetch: async () => ({ tools }), historFetch });
+    const s = byKey(report);
+    expect(s.mem!.histor).toMatchObject({ match: 'same-other-revision', note: 'the handshake reading' });
+    expect(s.mem!.findings.filter(f => f.gate === 'histor')).toEqual([]);
+  });
+
   it('names a stdio server by its public npm/PyPI package and sends nothing else', async () => {
     const dir = tmp(), cfg = join(dir, 'c.json');
     writeFileSync(cfg, JSON.stringify({ mcpServers: {
