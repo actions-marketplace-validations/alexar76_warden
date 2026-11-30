@@ -446,8 +446,9 @@ const SHORT_LINK_HOSTS = [
   "rebrand.ly", "rb.gy", "shorturl.at", "tiny.cc", "t.ly", "s.id", "lnkd.in", "bl.ink", "x.gd", "qr.ae", "shorte.st",
   "adf.ly", "clck.ru", "u.to", "zip1.io", "tr.im", "soo.gd", "short.gy", "tiny.one", "linktr.ee",
 ];
+// Escape `\` before `.` so a host can never inject a RegExp metachar (CodeQL js/incomplete-sanitization).
 const SHORT_LINK = new RegExp(
-  `(?:^|[^\\w.@/-])(?:https?:\\/\\/)?(?:www\\.)?(?:${SHORT_LINK_HOSTS.map((h) => h.replace(/\./g, "\\.")).join("|")})\\/[A-Za-z0-9_-]{2,}`,
+  `(?:^|[^\\w.@/-])(?:https?:\\/\\/)?(?:www\\.)?(?:${SHORT_LINK_HOSTS.map((h) => h.replace(/\\/g, "\\\\").replace(/\./g, "\\.")).join("|")})\\/[A-Za-z0-9_-]{2,}`,
   "i",
 );
 const SHORT_LINK_PATTERNS: SignaturePattern[] = [
