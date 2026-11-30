@@ -159,6 +159,11 @@ export interface WardenPolicy {
   pinToolDefs: boolean;
   /** Admit only an explicitly approved v2 snapshot. Automatic/legacy pins do not count. */
   requireApproval?: boolean;
+  /**
+   * Admit only an approval signed by one of these approvers (approver.ts). Implies `requireApproval`. Set from a
+   * file the operator controls (`--approvers FILE`), never from a request argument.
+   */
+  approvers?: TrustedApprover[];
 }
 
 /** A pinned snapshot of a server's tools, used for drift detection. */
@@ -195,6 +200,31 @@ export interface PinnedServer {
    * hashed or trusted.
    */
   serverInfo?: { name?: string; version?: string };
+  /**
+   * Who admitted this snapshot: an Ed25519 signature by a named approver over the decision (approvalMode), the
+   * definitions (toolsHash, toolsHashVersion), the launch identity (identityHash), the server id and the time
+   * (approvedAt). See approver.ts. Absent when the approval was recorded without an approver key; a policy with
+   * `approvers` refuses such a pin.
+   */
+  approval?: PinApproval;
+}
+
+/** The signature on an approval (approver.ts). */
+export interface PinApproval {
+  /** Statement version: 1 = `warden-approval/1`. */
+  v: 1;
+  /** The approver's name as listed in the approvers file. Signed. */
+  by: string;
+  /** SHA-256 (hex) of the approver's Ed25519 public key, SPKI DER. Signed. */
+  keyId: string;
+  /** Ed25519 signature (hex) over the RFC 8785 form of the statement. */
+  signature: string;
+}
+
+/** One entry of an approvers list: a name and an Ed25519 public key (SPKI DER, hex), as `--feed-key` takes keys. */
+export interface TrustedApprover {
+  name: string;
+  publicKey: string;
 }
 
 /**

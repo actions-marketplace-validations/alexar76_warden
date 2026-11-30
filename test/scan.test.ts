@@ -206,6 +206,22 @@ describe('scan: lock file', () => {
     expect(Object.keys(JSON.parse(readFileSync(lock, 'utf8')).servers)).toEqual(['notes']);
   });
 
+  it('preserves all approvals when any config cannot be read during a lock update', async () => {
+    const dir = project({ notes: {} }), lock = join(dir, 'warden.lock.json');
+    const options = await opts(dir, ['--lock', lock, '--update-lock']);
+    await runScan(options);
+    const before = readFileSync(lock);
+    const config = join(dir, '.mcp.json'), other = join(dir, 'other.json');
+    writeFileSync(config, '{');
+    writeFileSync(other, JSON.stringify({ mcpServers: {} }));
+    for (const configs of [[config], [other, config]]) {
+      const report = await runScan({ ...options, project: false, configs });
+      expect(report.sources.some(source => source.error)).toBe(true);
+      expect(report.lock).toMatchObject({ written: false, stale: [] });
+      expect(exitCode(report, options)).toBe(1);
+      expect(readFileSync(lock)).toEqual(before);
+    }
+  });
   it('refuses a malformed lock rather than treating it as empty', async () => {
     const dir = project({ notes: {} }), lock = join(dir, 'warden.lock.json');
     writeFileSync(lock, JSON.stringify({ lockfileVersion: 1, servers: { notes: { serverId: 'other' } } }));
@@ -367,6 +383,35 @@ describe('scan: HISTOR, privacy first', () => {
       .toMatch(/declares it in the declaration file its registry entry points at \(https:\/\/acme\.dev\/\.well-known\/mcp-tool-sets\.json\) \(since 2026-10-14\)/);
     expect(by.filed!.histor!.declared).toMatchObject({ source: 'url', url: 'https://acme.dev/.well-known/mcp-tool-sets.json' });
     expect(by.launcher!.histor!.declared).toMatchObject({ source: 'registry' });
+  });
+
+  it('reports a set its publisher does not declare: high when a set is declared with no condition, low when only for conditions', async () => {
+    const dir = tmp(), cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: {
+      units: { url: 'https://units.acme.dev/mcp' },
+      launcher: { command: 'npx', args: ['-y', '@acme/launcher'] },
+      kept: { url: 'https://kept.acme.dev/mcp' },
+    } }));
+    const digest = mtlToolSetDigest(tools), other = 'sha256-' + 'B'.repeat(43) + '=';
+    const historFetch = (async (_url: unknown, init?: { body?: string }) => {
+      const b = JSON.parse(String(init?.body));
+      const sets = b.endpoint === 'https://units.acme.dev/mcp' ? [{ toolSetDigest: other, toolCount: 2, source: 'registry', registryVersion: '1.4.0' }]
+        : b.endpoint === 'https://kept.acme.dev/mcp' ? [{ toolSetDigest: digest, source: 'registry' }]
+        : [{ toolSetDigest: other, when: 'the runner is installed', source: 'registry' }];
+      // includesYours is HISTOR's reading; WARDEN compares the digests itself.
+      return new Response(JSON.stringify({ match: 'same', note: 'n', publisherDeclares: { count: 1, includesYours: true, sets } }),
+        { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const report = await runScan(await parseScanArgs([cfg, '--histor', '--state-dir', join(dir, 's')], {}), { fetch: async () => ({ tools }), historFetch });
+    const by = byKey(report);
+    const undeclared = (k: string) => by[k]!.findings.find(f => f.code === 'HISTOR_UNDECLARED_TOOLSET');
+    expect(undeclared('units')).toMatchObject({ severity: 'high', advisory: true });
+    expect(undeclared('units')!.message).toMatch(new RegExp(`declares one tool set for this server, with no condition, and the set this server served you \\(${tools.length} tools?, ${digest.replace(/[+/]/g, '\\$&')}\\) is not one it declares`));
+    expect(undeclared('units')!.message).toContain('histor declare server.json --url <endpoint> --write');
+    expect(undeclared('launcher')).toMatchObject({ severity: 'low', advisory: true });
+    expect(undeclared('launcher')!.message).toMatch(/for a condition, and the set this package gave you .* is not one of them\. A set for another condition/);
+    expect(undeclared('kept')).toBeUndefined();
+    expect(by.units!.allow).toBe(true); // advisory: scan reports, wrap --histor-declared refuses
   });
 
   it('turns HISTOR\'s package knowledge into advisory findings: look-alike names and the marks of a stolen token', async () => {

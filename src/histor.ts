@@ -62,6 +62,13 @@ export interface HistorCheck {
   declared?: { toolSetDigest?: string; toolCount?: number; when?: string; registryVersion?: string; firstDeclared?: string; lastDeclared?: string;
     /** `registry`: in the server.json itself; `url`: in the declaration file it points at, on the publisher's domain. */
     source?: string; url?: string };
+  /**
+   * The publisher declarations HISTOR reports for target.name, with provenance assigned by HISTOR.
+   * Sources are registry entries, linked files and publisher statements verified by HISTOR.
+   * When the request includes a digest, includesYours is HISTOR's membership calculation.
+   */
+  publisherDeclares?: { count?: number; includesYours?: boolean;
+    sets?: Array<{ toolSetDigest?: string; toolCount?: number; when?: string; source?: string; url?: string; registryVersion?: string; firstDeclared?: string; lastDeclared?: string }> };
   seenBefore?: unknown;
   patternScan?: unknown;
   classifier?: unknown;

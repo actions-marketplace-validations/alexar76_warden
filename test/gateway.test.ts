@@ -131,6 +131,21 @@ describe('gateway config', () => {
 });
 
 describe('gateway: MCP over HTTP', () => {
+  it('returns a hard refusal during policy damage and resumes after repair', async () => {
+    const { g, dir } = setup([], { requireAdapter: true });
+    const base = await start(g);
+    const file = join(dir, 'flow-policy.json');
+    const pre = (chat_id: string) => v1(base, 'pre', { chat_id, user_id: 'user', server: 'local', tool_name: 'status', tool_input: {} });
+    writeFileSync(file, '{');
+    for (const chat of ['chat', '']) {
+      const reply = await pre(chat);
+      expect(reply.status).toBe(200);
+      expect(reply.body).toMatchObject({ decision: 'deny', reason: 'policy_error', message: expect.stringMatching(/flow-policy.json.*valid UTF-8 JSON/) });
+      expect(reply.body.code).toBeUndefined();
+    }
+    writeFileSync(file, '{"mode":"deny"}');
+    expect((await pre('chat')).body).toMatchObject({ decision: 'allow', mode: 'deny' });
+  });
   it('needs the bearer token; health is open and names the mode', async () => {
     const fake = await fakeMcp();
     const { g } = setup([{ name: 'web', type: 'mcp-http', url: fake.url }]);

@@ -1,0 +1,11 @@
+import { spawn } from 'node:child_process'; import { readFileSync } from 'node:fs'; import { join } from 'node:path';
+const [bin, fixture, R] = process.argv.slice(2);
+const p = spawn(process.execPath, [bin, 'wrap', '--id', 'fixture', '--state-dir', join(R, 'state'), '--approvers', join(R, 'approvers.json'), '--verdict-log', join(R, 'verdicts.jsonl'), '--', process.execPath, fixture], { env: { ...process.env, WARDEN_FIXTURE_CONFIG: join(R, 'fixture.json') }, stdio: 'pipe' });
+let buf = ''; p.stdout.on('data', d => buf += d);
+for (const m of [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, { jsonrpc: '2.0', method: 'notifications/initialized' }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }]) p.stdin.write(JSON.stringify(m) + '\n');
+setTimeout(() => { p.stdin.end(); setTimeout(() => { p.kill();
+  const r = buf.trim().split('\n').map(l => JSON.parse(l)).find(l => l.id === 2);
+  console.log('wrap after signed approval:', r.error ? r.error.message : 'tools ' + r.result.tools.map(t => t.name).join(','));
+  const last = readFileSync(join(R, 'verdicts.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).pop();
+  console.log('verdict log approval:', JSON.stringify({ by: last.approval?.by, keyId: last.approval?.keyId?.slice(0, 12), verified: last.approval?.verified }));
+}, 500); }, 2500);

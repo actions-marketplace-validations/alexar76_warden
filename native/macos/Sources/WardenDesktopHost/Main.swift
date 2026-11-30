@@ -18,6 +18,12 @@ import WardenDesktop
 }
 #endif
 
+// The demo dispatches to its button over stdio. AppKit can otherwise make a
+// newly ordered window key after the first approval has already been issued.
+@MainActor final class DemoWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+}
+
 @MainActor final class DemoOwner: NSObject {
     var count = 0
     var buttons: [NSButton] = []
@@ -68,7 +74,7 @@ import WardenDesktop
         return DispatchTime.now().uptimeNanoseconds + uptimeOffset
     }
     func start() throws {
-        window = NSWindow(contentRect: NSRect(x: 40, y: 80, width: 340, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window = DemoWindow(contentRect: NSRect(x: 40, y: 80, width: 340, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "WARDEN native test — local only"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -111,13 +117,19 @@ import WardenDesktop
             catch { return ["refused": true] }
         }
         if method == "warden/screen/commit" && raceBeforeCommit { try surface.invalidate(); raceBeforeCommit = false; return try surface.commit(params) }
-        if method == "test/stats" { return ["count": count, "mainThread": Thread.isMainThread, "windowVisible": window.isVisible, "hitRaceTriggered": hitRaceTriggered, "reentrantRefused": reentrantRefused, "pid": ProcessInfo.processInfo.processIdentifier] }
+        if method == "test/stats" { return ["count": count, "mainThread": Thread.isMainThread, "windowVisible": window.isVisible, "canBecomeKey": window.canBecomeKey, "isKeyWindow": window.isKeyWindow, "hitRaceTriggered": hitRaceTriggered, "reentrantRefused": reentrantRefused, "pid": ProcessInfo.processInfo.processIdentifier] }
         guard method == "test/change", let kind = params["kind"] as? String else { return nil }
         if kind == "race-before-commit" { raceBeforeCommit = true; return [:] }
         if kind == "monotonic-expiry" { uptimeOffset += 300_001_000_000; return [:] }
         if kind == "expiry" { clockOffset += 300_001; return [:] }
         if kind == "rollback" { clockOffset -= 1000; return [:] }
         if kind == "untracked-sheet" { return presentSheet() }
+        if kind == "untracked-focus" {
+            let editor = NSTextView(frame: NSRect(x: 220, y: 10, width: 80, height: 30))
+            window.contentView!.addSubview(editor)
+            let accepted = window.makeFirstResponder(editor)
+            return ["focused": accepted && window.firstResponder === editor]
+        }
         if kind == "untracked-ancestor-alpha" { window.contentView!.alphaValue = 0; return [:] }
         if kind == "untracked-partial-alpha" { buttons[0].alphaValue = 0.5; return [:] }
         if kind == "untracked-implementation" {

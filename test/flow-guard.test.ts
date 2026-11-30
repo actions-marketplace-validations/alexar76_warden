@@ -41,7 +41,7 @@ function session(env: NodeJS.ProcessEnv, cwd = '/work/proj') {
     post: (tool: string, input: Record<string, unknown>, response: unknown) => call('post', tool, input, response),
   };
 }
-const envFor = (extra: Record<string, string> = {}) => ({ ...process.env, WARDEN_STATE_DIR: join(tmp(), 'state'), WARDEN_FLOW_POLICY: join(tmp(), 'none.json'), WARDEN_FLOW_MODE: '', ...extra });
+const envFor = (extra: Record<string, string> = {}) => ({ ...process.env, WARDEN_STATE_DIR: join(tmp(), 'state'), WARDEN_FLOW_POLICY: '', WARDEN_FLOW_MODE: '', ...extra });
 
 describe('flow guard: shell commands', () => {
   it('tells network, local and destructive commands apart through prefixes and pipes', () => {

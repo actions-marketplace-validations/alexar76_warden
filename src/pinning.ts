@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { canonicalize, canonicalizeRfc8785, CanonicalizationError } from "./jcs.js";
 import { displaySafe } from "./sanitize.js";
+import { signPin, verifyPinApproval, type ApproverSigner } from "./approver.js";
 import type {
   McpServerRef,
+  WardenPolicy,
   PinStore,
   PinnedServer,
   ToolDef,
@@ -32,7 +34,7 @@ export class PinningGate implements WardenGate {
     const pin = await this.store.getPin(input.server.id);
     const drift = this.identityDrift(input, pin);
     return { findings: drift ? [drift] : [], score: drift ? 0 : 1,
-      fatal: !!drift && (input.policy.pinToolDefs || input.policy.requireApproval === true) };
+      fatal: !!drift && (input.policy.pinToolDefs || strictApproval(input.policy)) };
   }
 
   async evaluate(input: WardenGateInput): Promise<WardenGateResult> {
@@ -48,11 +50,20 @@ export class PinningGate implements WardenGate {
 
     const identityDrift = this.identityDrift(input, pin);
 
-    if (input.policy.requireApproval && (!pin || pin.approvalMode !== "operator" ||
+    if (strictApproval(input.policy) && (!pin || pin.approvalMode !== "operator" ||
         pin.toolsHashVersion !== 2 || !pin.identityHash)) {
       return { score: 0, fatal: true, findings: [{ gate: this.name, severity: "high",
         code: "TOOL_DEF_APPROVAL_REQUIRED",
         message: "Tool definitions have no explicit operator approval covering every field and the server identity." }] };
+    }
+    // Who admitted the snapshot: with an approvers list, only a listed key's signature counts (approver.ts).
+    if (pin && input.policy.approvers?.length) {
+      const check = verifyPinApproval(pin, input.policy.approvers);
+      if (!check.ok) {
+        return { score: 0, fatal: true, findings: [{ gate: this.name, severity: "high", code: "TOOL_DEF_APPROVER_UNVERIFIED",
+          message: `The approval stored for "${displaySafe(input.server.id)}" is not signed by a listed approver: ${displaySafe(check.detail)}. ` +
+            `Review it and approve again with a listed approver's key (pins approve --approver-key FILE --as NAME).` }] };
+      }
     }
 
     if (!pin) {
@@ -93,7 +104,7 @@ export class PinningGate implements WardenGate {
     if (identityDrift) findings.push(identityDrift);
 
     if (findings.length > 0) {
-      return { findings, score: 0, fatal: input.policy.pinToolDefs === true || input.policy.requireApproval === true };
+      return { findings, score: 0, fatal: input.policy.pinToolDefs === true || strictApproval(input.policy) };
     }
 
     return { findings: [], score: 1 };
@@ -145,7 +156,7 @@ export class PinningGate implements WardenGate {
           },
         ],
         score: 0.5,
-        fatal: input.policy.requireApproval === true,
+        fatal: strictApproval(input.policy),
       };
     }
     return {
@@ -160,7 +171,7 @@ export class PinningGate implements WardenGate {
         },
       ],
       score: 0,
-      fatal: input.policy.pinToolDefs === true || input.policy.requireApproval === true,
+      fatal: input.policy.pinToolDefs === true || strictApproval(input.policy),
     };
   }
 
@@ -172,7 +183,8 @@ export class PinningGate implements WardenGate {
    * all (a lone surrogate, nesting past the bound); fractional numbers are pinned
    * with {@link pinToolsHash}. The host must fail closed when pinning is required.
    */
-  async pin(server: McpServerRef, tools: ToolDef[], approvalMode: "operator" | "automatic" = "operator"): Promise<void> {
+  async pin(server: McpServerRef, tools: ToolDef[], approvalMode: "operator" | "automatic" = "operator", signer?: ApproverSigner): Promise<void> {
+    if (signer && approvalMode !== "operator") throw new Error("only an operator approval can be signed");
     const pinned: PinnedServer = {
       serverId: server.id,
       toolsHash: pinToolsHash(tools),
@@ -183,8 +195,13 @@ export class PinningGate implements WardenGate {
       identityHash: serverIdentityHash(server),
       tools: structuredClone(tools),
     };
-    await this.store.putPin(pinned);
+    await this.store.putPin(signer ? signPin(pinned, signer) : pinned);
   }
+}
+
+/** An approvers list implies requireApproval: a listed key can only sign an explicit operator approval. */
+export function strictApproval(policy: WardenPolicy): boolean {
+  return policy.requireApproval === true || !!policy.approvers?.length;
 }
 
 /**

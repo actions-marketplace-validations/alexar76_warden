@@ -1,4 +1,5 @@
 import { flowPre, flowPost, flowPrompt, flowStop, loadPolicy } from './flow-guard.js';
+import { FlowPolicyError } from './flow-guard-policy.js';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises';
@@ -156,7 +157,10 @@ export function decide(toolName: string, verdicts: SessionVerdicts | undefined, 
 export function withDenyMode(decision: PreToolDecision | undefined, env: NodeJS.ProcessEnv = process.env): PreToolDecision | undefined {
   if (!decision || decision.permissionDecision !== 'ask') return decision;
   let mode: string;
-  try { mode = loadPolicy(env).mode; } catch { mode = 'ask'; }
+  try { mode = loadPolicy(env).mode; } catch (error) {
+    if (!(error instanceof FlowPolicyError)) throw error;
+    return { permissionDecision: 'deny', permissionDecisionReason: error.message };
+  }
   return mode === 'deny' ? { ...decision, permissionDecision: 'deny' } : decision;
 }
 

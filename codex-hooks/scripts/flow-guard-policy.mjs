@@ -1,7 +1,7 @@
 // GENERATED from src/flow-guard-policy.ts by scripts/sync-flow-guard.mjs. Do not edit; run npm run build.
 /** Flow guard: the operator's user-level policy, and the exact public requests it may allow after a credential read. */
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { stateDir } from './flow-guard-paths.mjs';
 import { parseGuiPolicy } from './flow-guard-screen.mjs';
@@ -9,21 +9,60 @@ export const DEFAULT_POLICY = { mode: 'ask', annotationReview: 'off', labels: {}
 export const LABELS = ['private', 'untrusted', 'outbound', 'destructive'];
 const MODES = ['ask', 'deny', 'audit', 'off'];
 const ANSWER_NOTES = ['always', 'instruction', 'off'];
+export class FlowPolicyError extends Error {
+}
+function readPolicyFile(env) {
+    const path = env.WARDEN_FLOW_POLICY || join(stateDir(env), 'flow-policy.json');
+    const source = env.WARDEN_FLOW_POLICY ? 'the file selected by WARDEN_FLOW_POLICY' : 'flow-policy.json';
+    const invalid = (reason) => new FlowPolicyError(`WARDEN flow policy: ${source} ${reason}. Repair the policy before retrying.`);
+    let fd;
+    try {
+        fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    }
+    catch (error) {
+        if (error.code === 'ENOENT') {
+            // A missing default is normal on first use. A dangling policy symlink is a configured file.
+            if (!env.WARDEN_FLOW_POLICY && !lstatSync(path, { throwIfNoEntry: false }))
+                return undefined;
+            throw invalid('was not found');
+        }
+        throw invalid('could not be opened');
+    }
+    let bytes;
+    try {
+        if (!fstatSync(fd).isFile())
+            throw invalid('must be a regular file');
+        bytes = readFileSync(fd);
+    }
+    catch (error) {
+        if (error instanceof FlowPolicyError)
+            throw error;
+        throw invalid('could not be read');
+    }
+    finally {
+        closeSync(fd);
+    }
+    let raw;
+    try {
+        raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    }
+    catch {
+        throw invalid('must contain valid UTF-8 JSON');
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        throw invalid('must contain a JSON object');
+    return raw;
+}
 /** User-level policy only (`<state dir>/flow-policy.json`): a project file is something the agent can edit. */
 export function loadPolicy(env = process.env) {
     const policy = { ...DEFAULT_POLICY, labels: {}, trustedSources: [], allowedDestinations: [], destinationArgs: {} };
-    const path = env.WARDEN_FLOW_POLICY || join(stateDir(env), 'flow-policy.json');
-    let raw;
-    try {
-        raw = JSON.parse(readFileSync(path, 'utf8'));
-    }
-    catch {
-        raw = undefined;
-    }
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        const r = raw;
-        if (typeof r.mode === 'string' && MODES.includes(r.mode))
+    const r = readPolicyFile(env);
+    if (r) {
+        if (r.mode !== undefined) {
+            if (!MODES.includes(r.mode))
+                throw new FlowPolicyError('WARDEN flow policy: mode must be ask, deny, audit or off. Repair the policy before retrying.');
             policy.mode = r.mode;
+        }
         if (r.annotationReview === 'first-use' || r.annotationReview === 'off')
             policy.annotationReview = r.annotationReview;
         if (r.labels && typeof r.labels === 'object' && !Array.isArray(r.labels)) {

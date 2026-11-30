@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { canonicalizeRfc8785 } from './jcs.js';
 import { flowApproval, flowPost, flowPre, flowPrompt, loadPolicy } from './flow-guard.js';
 import type { FlowPreDetail } from './flow-guard.js';
+import { FlowPolicyError } from './flow-guard-policy.js';
 import { flowPaths, sessionKey, stateDir } from './flow-guard-paths.js';
 import { log, readFlowState, safeToolName } from './flow-guard-state.js';
 import { flowEnv, type GatewayConfig } from './gateway-config.js';
@@ -356,19 +357,22 @@ export class Decider {
   pre(who: Who, server: string, tool: string, args: Record<string, unknown>, bind?: string): PreAnswer {
     const { name, input } = guardCall(server, tool, args);
     const hash = bind ?? argsHash(args);
-    const session = this.session(who);
-    this.expired(session, who);
-    this.unreported(session, who);
     const detail: FlowPreDetail = {};
+    let session: string | undefined;
     let d;
     const terminal = server === 'builtin' && tool.startsWith('terminal:') ? { terminal_user_id: who.user || '' } : {};
-    try { d = flowPre({ session_id: session, tool_name: name, tool_input: input, cwd: this.cwd, ...terminal }, this.env, 'hook', detail); }
-    catch (e) {
-      // A corrupt or unreadable state must not let the call through.
-      this.note(session, who, { tool: safeToolName(name), decision: 'deny', resolution: 'guard_error' });
-      return { decision: 'deny', reason: 'guard_error', mode: this.mode(), message: `WARDEN flow guard could not check this call (${e instanceof Error ? e.message : String(e)}). Refused.` };
+    try {
+      session = this.session(who);
+      this.expired(session, who);
+      this.unreported(session, who);
+      d = flowPre({ session_id: session, tool_name: name, tool_input: input, cwd: this.cwd, ...terminal }, this.env, 'hook', detail);
+    } catch (e) {
+      if (e instanceof GatewayError) throw e;
+      const reason = e instanceof FlowPolicyError ? 'policy_error' : 'guard_error';
+      if (session) this.note(session, who, { tool: safeToolName(name), decision: 'deny', reason, resolution: 'guard_error' });
+      return { decision: 'deny', reason, mode: detail.mode ?? 'unavailable', message: `WARDEN flow guard could not check this call (${e instanceof Error ? e.message : String(e)}). Refused.` };
     }
-    const mode = this.mode();
+    const mode = detail.mode ?? 'unavailable';
     if (!d) {
       // In audit the flow guard still names the rule that would have refused the call: say so, the pilot counts these.
       const would = mode === 'audit' && detail.reason ? { wouldRefuse: detail.reason } : {};

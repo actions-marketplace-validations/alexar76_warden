@@ -188,8 +188,9 @@ export async function runGatewayCli(argv: string[]): Promise<number> {
     return 0;
   }
   const g = createGateway(config);
+  const mode = g.decider.mode();
   await new Promise<void>((resolve, reject) => { g.server.once('error', reject); g.server.listen(config.port, config.host, () => resolve()); });
-  stderr.write(`warden-gateway: listening on http://${config.host}:${config.port} (mode ${g.decider.mode()}, ${config.servers.length} servers, state ${config.stateDir})\n`);
+  stderr.write(`warden-gateway: listening on http://${config.host}:${config.port} (mode ${mode}, ${config.servers.length} servers, state ${config.stateDir})\n`);
   await new Promise<void>(resolve => {
     const stop = () => { void g.close().then(resolve); };
     process.once('SIGINT', stop); process.once('SIGTERM', stop);

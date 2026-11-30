@@ -171,5 +171,5 @@ export function loadGatewayConfig(path: string, env: NodeJS.ProcessEnv = process
 
 /** The environment the flow guard reads: the gateway's own state folder, never the Claude Code plugin's. */
 export function flowEnv(config: GatewayConfig, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...env, WARDEN_STATE_DIR: config.stateDir, ...(config.flowPolicy ? { WARDEN_FLOW_POLICY: config.flowPolicy } : { WARDEN_FLOW_POLICY: join(config.stateDir, 'flow-policy.json') }) };
+  return { ...env, WARDEN_STATE_DIR: config.stateDir, WARDEN_FLOW_POLICY: config.flowPolicy };
 }

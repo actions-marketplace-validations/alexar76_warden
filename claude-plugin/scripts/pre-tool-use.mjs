@@ -48,7 +48,7 @@ async function main() {
   // Flow policy "mode": "deny" means nobody is asked: a strict question becomes a refusal (see withDenyMode).
   if (decision?.permissionDecision === 'ask') {
     try { const { loadPolicy } = await import('./flow-guard.mjs'); if (loadPolicy(process.env).mode === 'deny') decision = { ...decision, permissionDecision: 'deny' }; }
-    catch { /* policy unreadable: keep the question */ }
+    catch { decision = { permissionDecision: 'deny', permissionDecisionReason: 'WARDEN could not load the flow policy. Check the policy file and hook installation before retrying.' }; }
   }
   if (decision) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }) + '\n');
 }

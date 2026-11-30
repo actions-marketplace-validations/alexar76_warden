@@ -297,14 +297,16 @@ a second serialization.
 |---|---|---|---|---|
 | No pin yet (first contact) | `TOOL_DEF_UNPINNED` | info | 0.9 | no |
 | Hash differs from the pin | `TOOL_DEF_DRIFT` | high | 0 | under `pinToolDefs` |
+| Pin check throws during launch or tool inspection (e.g. unreadable approval store) | `GATE_ERROR` | high | 0 | under `pinToolDefs` or `requireApproval` |
 | Tool defs have no canonical form (unpinned) | `TOOL_DEF_UNCANONICAL` | medium | 0.5 | no |
 | Tool defs have no canonical form (pinned) | `TOOL_DEF_UNCANONICAL` | high | 0 | under `pinToolDefs` |
+| `policy.approvers` set, and the pin is not signed by a listed approver | `TOOL_DEF_APPROVER_UNVERIFIED` | high | 0 | yes |
 
 First contact costs 0.1, not a block: a clean, declared, unpinned server scores exactly **0.9**, and
 `TOOL_DEF_UNPINNED` is `info` on purpose — at `blockAtSeverity: "info"` a blocking first sight would
 make every server unusable forever, since nothing can be pinned before it is approved once.
 
-`warden.approve(server, tools)` writes the pin through your `PinStore`. It is idempotent.
+`warden.approve(server, tools)` writes the pin through your `PinStore`. It is idempotent. `warden.approve(server, tools, "operator", signer)` also signs it with an approver key (`loadApproverKey`); with `policy.approvers` (implies `requireApproval`) only a pin signed by a listed key, under the name the list gives it, is admitted. The signature covers the decision, the definitions' hash, the launch identity, the server id and the time ([admission boundary](security-hardening-language-boundary.md#who-approved-signed-approvals)).
 
 ## Per-tool partition
 
@@ -350,5 +352,21 @@ score you can defend — a gate that measured nothing must return `1`, not a "ne
 every server for a measurement it never took.
 
 ## Wrap and the gates
+
+`wrap --histor-declared NAME` asks the configured HISTOR service for the registry name alone. Before a sensitive
+`tools/call` (every call with `--histor-declared-all`), WARDEN computes the MTL/1 digest of the whole list as the
+server sent it, before it fills in defaults or hides a tool, and compares it with the entries HISTOR returned for
+that exact name. Eligible sources are `registry`, `url` and `signed`. An absent name, a
+different name, or a matching digest found only in a server card cannot authorize the call.
+
+The operator trusts the service selected by `--histor-url` for both the list and its provenance. A `signed`
+entry means HISTOR verified the publisher's statement. WARDEN receives the digest and source label.
+If HISTOR attributes an incorrect digest to the requested publisher, WARDEN can accept it.
+
+Both `--histor-declared` and `--histor-revision` reuse HISTOR verdicts for the same tool definitions for up to
+60 seconds per connection. The first gated call after expiry waits for a fresh reply. A failed refresh refuses
+the call in enforcing mode, and the next gated call after 5 seconds retries. A changed digest triggers an
+immediate check. If the cached verdict expires while a person is answering an approval form, the proxy checks
+HISTOR again before dispatch.
 
 `vetLaunch` runs before spawn. `initialize.instructions` is scanned with the existing static gate and stripped on a blocking verdict. `tools/list` collects at most 32 pages, 256 unique tools and 1 MiB before `vet`; only allowed definitions are exposed in one page. `list_changed` immediately quarantines the server; notifications are forwarded only after a successful refresh. Every call re-lists and compares the definition with the last list shown to the client. A change during verification rejects dispatch; during execution it withholds the response. Transparent frames have a separate 32 MiB limit. Internal page requests time out after 10 seconds. EOF closes child stdin, sends SIGTERM after 5 seconds and SIGKILL just before 10 seconds. Server-to-client requests and unrelated message bodies retain their IDs and raw JSON. See the README for policy, TOFU, human review and audit-only limitations.

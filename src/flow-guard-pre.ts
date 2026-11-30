@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FlowDecision, FlowPolicy, FlowPresentation, FlowState } from './flow-guard-types.js';
 import { absPath, flowPaths, isSecretPath, sessionKey, stateDir } from './flow-guard-paths.js';
-import { globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.js';
+import { FlowPolicyError, globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.js';
 import { classifyCall } from './flow-guard-classify.js';
 import { terminalDataArguments, terminalFileDestination, terminalOperation } from './flow-guard-terminal.js';
 import { guiOperation, screenCall } from './flow-guard-screen.js';
@@ -16,7 +16,7 @@ import { checkLeak, checkStream, readFp, readStores } from './flow-guard-leak.js
 import type { FpStores } from './flow-guard-leak.js';
 import { log, readFlowState, safeToolName, updateFlowState } from './flow-guard-state.js';
 
-export type FlowReason = 'protected_settings' | 'secret' | 'opaque_shell' | 'personal_data' | 'private_text' | 'unnamed_destination' | 'destructive_action' | 'secret_to_file' | 'paste_after_secret' | 'screen_action' | 'secret_tracking' | 'secret_fragment' | 'credential_egress' | 'payload_incomplete' | 'secret_issuer';
+export type FlowReason = 'policy_error' | 'protected_settings' | 'secret' | 'opaque_shell' | 'personal_data' | 'private_text' | 'unnamed_destination' | 'destructive_action' | 'secret_to_file' | 'paste_after_secret' | 'screen_action' | 'secret_tracking' | 'secret_fragment' | 'credential_egress' | 'payload_incomplete' | 'secret_issuer';
 const MAX_TAIL_KEYS = 32;
 
 /** Tainted by MCP definitions: a server the session-start scan blocked or could not check still put its text in the context. */
@@ -94,12 +94,21 @@ function reservePublicRequest(paths: ReturnType<typeof flowPaths>, tool: string,
   return grant;
 }
 
-/** What `flowPre` decided and why, for an adapter that must resolve an `ask` without a person (the OpenCode plugin).
- *  Filled only when a decision is returned; the decision itself, and the hook output built from it, are unchanged. */
-export interface FlowPreDetail { reason?: FlowReason; sensitive?: boolean }
+/** Mode of the policy used for this call and, when a rule fires, the reason for the adapter to report. */
+export interface FlowPreDetail { mode?: FlowPolicy['mode']; reason?: FlowReason; sensitive?: boolean }
 
 export function flowPre(input: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, presentation: FlowPresentation = 'hook', detail?: FlowPreDetail): FlowDecision | undefined {
+  try { return checkCall(input, env, presentation, detail); }
+  catch (error) {
+    if (!(error instanceof FlowPolicyError)) throw error;
+    if (detail) detail.reason = 'policy_error';
+    return { permissionDecision: 'deny', permissionDecisionReason: error.message };
+  }
+}
+
+function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, presentation: FlowPresentation, detail?: FlowPreDetail): FlowDecision | undefined {
   const policy = loadPolicy(env);
+  if (detail) detail.mode = policy.mode;
   if (policy.mode === 'off') return undefined;
   const toolName = typeof input.tool_name === 'string' ? input.tool_name : '';
   const sessionId = typeof input.session_id === 'string' ? input.session_id : '';

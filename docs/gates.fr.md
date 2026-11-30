@@ -296,15 +296,17 @@ feed, pas une seconde sérialisation.
 |---|---|---|---|---|
 | Pas encore de pin (premier contact) | `TOOL_DEF_UNPINNED` | info | 0.9 | non |
 | L'empreinte diffère du pin | `TOOL_DEF_DRIFT` | high | 0 | avec `pinToolDefs` |
+| La vérification du pin lève une exception au lancement ou à l'inspection des outils (p. ex. magasin d'approbations illisible) | `GATE_ERROR` | high | 0 | avec `pinToolDefs` ou `requireApproval` |
 | Les définitions n'ont pas de forme canonique (sans pin) | `TOOL_DEF_UNCANONICAL` | medium | 0.5 | non |
 | Les définitions n'ont pas de forme canonique (avec pin) | `TOOL_DEF_UNCANONICAL` | high | 0 | avec `pinToolDefs` |
+| `policy.approvers` défini et le pin n'est pas signé par un approbateur de la liste | `TOOL_DEF_APPROVER_UNVERIFIED` | high | 0 | oui |
 
 Le premier contact coûte 0,1 et non un blocage : un serveur propre, déclaré et sans pin marque
 exactement **0,9**, et `TOOL_DEF_UNPINNED` est en `info` à dessein — avec `blockAtSeverity: "info"`, un
 premier regard bloquant rendrait tout serveur inutilisable à jamais, puisque rien ne peut être épinglé
 avant d'avoir été approuvé une fois.
 
-`warden.approve(server, tools)` écrit le pin via votre `PinStore`. L'opération est idempotente.
+`warden.approve(server, tools)` écrit le pin via votre `PinStore`. L'opération est idempotente. `warden.approve(server, tools, "operator", signer)` le signe en plus avec une clé d'approbateur (`loadApproverKey`) ; avec `policy.approvers` (implique `requireApproval`), seul un pin signé par une clé de la liste, sous le nom que la liste lui donne, est admis. La signature couvre la décision, l'empreinte des définitions, l'identité de lancement, l'id du serveur et l'heure.
 
 ## Partition par outil
 
@@ -351,5 +353,22 @@ doit renvoyer `1`, pas un 0,6 « neutre », sinon elle taxe chaque serveur pour 
 jamais prise.
 
 ## Les portes en mode wrap
+
+`wrap --histor-declared NAME` n'interroge le service HISTOR configuré que sur le nom de registre. Avant un
+`tools/call` sensible (chaque appel avec `--histor-declared-all`), WARDEN calcule l'empreinte MTL/1 de la liste
+entière telle que le serveur l'a envoyée, avant de compléter les valeurs par défaut ou de masquer un outil, et la
+compare aux entrées que HISTOR a renvoyées pour ce nom exact. Les sources admises sont `registry`, `url` et `signed`.
+Un nom absent, un autre nom ou une empreinte concordante présente seulement dans une carte de serveur n'autorisent
+pas l'appel.
+
+L'opérateur fait confiance au service choisi par `--histor-url` pour la liste comme pour sa provenance. Une entrée
+`signed` signifie que HISTOR a vérifié la déclaration de l'éditeur ; WARDEN reçoit l'empreinte et l'étiquette de
+source. Si HISTOR attribue à l'éditeur une empreinte erronée, WARDEN peut l'accepter.
+
+`--histor-declared` et `--histor-revision` réutilisent la réponse de HISTOR pour les mêmes définitions pendant
+60 secondes au plus par connexion. Le premier appel protégé après expiration attend une réponse fraîche. Un
+rafraîchissement en échec refuse l'appel en mode appliqué, et l'appel protégé suivant, 5 secondes plus tard, réessaie.
+Une empreinte modifiée déclenche une vérification immédiate. Si la réponse expire pendant qu'une personne répond à un
+formulaire d'approbation, le proxy interroge de nouveau HISTOR avant l'envoi.
 
 `vetLaunch` précède le lancement. `initialize.instructions` passe par static-scan et est retiré en cas de blocage. `tools/list` collecte au plus 32 pages, 256 outils uniques et 1 MiB avant `vet` ; les définitions autorisées sont exposées en une page. `list_changed` déclenche immédiatement la quarantaine et n’est transmis qu’après vérification réussie. Chaque appel relit la liste et compare avec la définition montrée au client. Une modification pendant la vérification bloque l’envoi ; pendant l’exécution, elle retient la réponse. Les messages transparents sont limités à 32 MiB. Les requêtes internes expirent après 10 secondes. EOF ferme stdin de l’enfant, SIGTERM arrive après 5 secondes puis SIGKILL avant 10. Les requêtes du serveur et les autres messages gardent leurs ID et leur JSON original. Voir README pour politique, TOFU, révision humaine et audit-only.

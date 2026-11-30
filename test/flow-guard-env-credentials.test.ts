@@ -3,9 +3,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { flowPaths, flowPre, readFlowState, runFlowHook } from '../src/flow-guard.js';
-import { credentialEnvName, envCredentialRef } from '../src/flow-guard-classify.js';
+import { classifyCall, credentialEnvName, envCredentialRef } from '../src/flow-guard-classify.js';
+import { DEFAULT_POLICY } from '../src/flow-guard-policy.js';
 
 const dirs: string[] = [];
+it('distinguishes printing PATH from redirecting output into a protected file', () => {
+  const env = { PATH: '/opt/.codex/bin:/usr/bin' };
+  const classify = (command: string) => classifyCall('Bash', { command }, '/work', DEFAULT_POLICY, env);
+  expect(classify('echo $PATH').protectedTouch).toBeFalsy();
+  expect(classify('echo $PATH > /work/.mcp.json').protectedTouch).toBe(true);
+});
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 function setup(tainted: boolean, policy: Record<string, unknown> = {}) {

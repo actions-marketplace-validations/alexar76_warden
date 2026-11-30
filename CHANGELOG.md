@@ -1,6 +1,60 @@
 # Changelog
 
-## Unreleased
+## 0.41.0 — 2026-11-29 (who approved a tool set; the sets a publisher declares)
+
+- **Fixes from the 29 November review of this release** (`docs/evidence/warden-review-2026-11-29/README.ru.md`):
+  - **The flow policy fails closed.** A `flow-policy.json` that could not be read, was not JSON, was not an object or
+    named an unknown mode used to become the defaults: an operator's `deny` turned into `ask` and their labels were
+    gone. Now the CLI, the Claude and Codex hooks, `wrap` and the gateway refuse guarded calls with the reason until
+    the file is repaired; each call reads it again. An absent default file still means the defaults on first use.
+    **Upgrade note:** a path named in `WARDEN_FLOW_POLICY` must now exist. A hook config that names a policy file
+    not yet written refuses guarded calls until it is written (`{}` gives the defaults) or the variable is removed.
+    `WARDEN_FLOW_MODE` overrides the mode only after the file loads.
+  - **`scan --update-lock` keeps the lock byte for byte, and exits 1, when a config source could not be read.** An
+    unreadable or mistyped config is not evidence that its servers were removed; before, their entries were dropped.
+  - **A pin check that throws is fatal under `pinToolDefs` or `requireApproval`, at every threshold.** Before,
+    `GATE_ERROR` was a plain `high` finding, so with `blockAtSeverity: "critical"` a server passed even though the
+    approval store could not be read. Other gates that throw stay `high` findings, as before.
+  - **`wrap --histor-revision` digests the tool fields as the server sent them.** It used to hash WARDEN's copy with
+    defaults filled in, so a tool without a description was compared as one with an empty description. The
+    duplicate-name check no longer sees `Object.prototype` names, so a lone tool named `toString` is accepted.
+  - **HISTOR verdicts in `wrap` expire** (`--histor-revision`, `--histor-declared`): 60 seconds for an answer,
+    5 seconds after a HISTOR error. Before, a verdict lasted as long as the tool list did, so a withdrawn
+    declaration, a new signed revision or a recovered HISTOR took effect only after a restart. A verdict that
+    expires while a person answers an approval form is fetched again before the call runs.
+  - **`echo $VAR` with only variable references no longer counts as touching a protected path** because the
+    printed value (e.g. a `PATH` with a protected folder in it) contains one. A redirect is still checked.
+  - **The macOS demo host window (`warden-desktop --demo`) no longer becomes the key window.** Taking focus changed
+    the window snapshot between `prepare` and `commit`, so 3 of 36 cold runs returned `stale`.
+- **Signed approvals: who admitted a tool set.** A pin said which definitions were approved and when, but not who:
+  `approvalMode: "operator"` is a word anyone able to write the state file can put there. `warden-mcp approver keygen
+  --as NAME --out FILE` makes an Ed25519 key (mode 600); `pins approve --approver-key FILE --as NAME` signs the
+  approval over the RFC 8785 form of `{ statement: "warden-approval/1", serverId, toolsHash, toolsHashVersion,
+  identityHash, approvalMode, approvedAt, by, keyId }`. `wrap --approvers FILE` and `scan --approvers FILE` (a list of
+  `{ name, publicKey }`) imply `--require-approval` and admit a pin or lock entry only when a listed key signed it
+  under the name the list gives it; otherwise `TOOL_DEF_APPROVER_UNVERIFIED` (high, fatal). `scan --update-lock
+  --approver-key FILE --as NAME` signs lock entries; signatures are deterministic, so an unchanged update writes the
+  same lock. `pins status` shows the signer and whether the list accepts it; each `--verdict-log` record names the
+  approval its verdict rested on. Library: `Warden.approve(server, tools, "operator", signer)`, `policy.approvers`,
+  `signPin`, `verifyPinApproval`. The MCP `approve_mcp_server` tool never signs. Prompted by the ACS #673 discussion
+  of an admission record with an identity and a time (`src/approver.ts`).
+- **`wrap --histor-declared NAME`: check privileged calls against publisher declarations reported by HISTOR.**
+  A publisher names its tool sets by MTL/1 digest in its registry entry (written by `histor declare`), in the file the
+  entry points at, or in a statement signed with its registry key; HISTOR returns them on `/api/v1/check` as
+  `publisherDeclares`. Before a `tools/call` matching `policy.sensitiveToolPatterns` (every call with
+  `--histor-declared-all`), WARDEN computes the digest of the list it was served (the whole list as the server sent
+  it, before WARDEN fills in defaults or hides a tool) and refuses the call unless that digest is one of the sets
+  HISTOR reports for exactly that name from the registry entry, its file or a signed statement (`src/declared-set.ts`).
+  WARDEN compares digests locally. HISTOR is trusted to supply the correct list and attribute it to the publisher:
+  an incorrect list can allow an incorrect set. No declaration, or HISTOR unreachable, also refuses;
+  `--audit-only` logs instead. The proxy caches a verdict for the same tool list for
+  up to 60 seconds and retries a HISTOR error on the first gated call after 5 seconds. Built
+  like `--histor-revision` (OWASP SUPP-06), which compares with a publisher-signed revision instead.
+- **`scan --histor`: `HISTOR_UNDECLARED_TOOLSET`.** When the publisher declares sets and the one served is not among
+  them: `high` if a set is declared with no condition (the publisher's statement of what the server serves), with
+  the two causes and the publisher's fix (`histor declare server.json --url <endpoint> --write`, a new registry
+  version); `low` if every declared set has a condition, since a set for another condition is expected. Advisory,
+  like every HISTOR finding: the scan reports, `wrap --histor-declared` refuses.
 
 - **`scan --histor`: the answer `same-other-revision` is known.** A server that answers MCP 2026-07-28 and the
   `initialize` handshake can list other definitions in each (a wrapped `outputSchema`, another `$schema`, more or

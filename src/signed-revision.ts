@@ -17,7 +17,7 @@ export type SignedRevisionVerdict =
   | { ok: false; reason: 'no_signed_revision' | 'digest_mismatch' | 'histor_error'; detail: string; check?: HistorCheck };
 
 export function supp06ManifestDigest(tools: readonly Record<string, unknown>[]): string {
-  const manifest: Record<string, Record<string, unknown>> = {};
+  const manifest: Record<string, Record<string, unknown>> = Object.create(null);
   for (const tool of tools) {
     const name = tool.name;
     if (typeof name !== 'string' || !name) throw new Error('a tool without a string name');

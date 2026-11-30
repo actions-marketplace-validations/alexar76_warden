@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { unlink } from 'node:fs/promises';
 import { defaultStateDir, readState, writeState, withStateLock } from './state.js';
 import { canonicalizeRfc8785 } from './jcs.js';
+import { validApprovalShape } from './approver.js';
 import type { PinStore, PinnedServer } from './types.js';
 
 export function pinRevision(pin: PinnedServer | undefined): string | null {
@@ -18,7 +19,8 @@ export class FilePinStore implements PinStore {
     if (pin !== undefined && (!pin || typeof pin !== 'object' || pin.serverId !== id ||
         typeof pin.toolsHash !== 'string' || !/^(?:rfc8785:)?[a-f0-9]{64}$/.test(pin.toolsHash) ||
         (pin.approvalMode !== undefined && !['operator', 'automatic'].includes(pin.approvalMode)) ||
-        typeof pin.approvedAt !== 'string' || !Array.isArray(pin.toolNames) || !pin.toolNames.every(n => typeof n === 'string'))) {
+        typeof pin.approvedAt !== 'string' || !Array.isArray(pin.toolNames) || !pin.toolNames.every(n => typeof n === 'string') ||
+        !validApprovalShape(pin.approval))) {
       throw new Error('Invalid pin state; refusing to treat it as first contact');
     }
     return pin;

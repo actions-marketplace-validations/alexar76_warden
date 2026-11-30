@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { absPath, flowPaths, isSecretPath, sessionKey, stateDir } from './flow-guard-paths.mjs';
-import { globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.mjs';
+import { FlowPolicyError, globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.mjs';
 import { classifyCall } from './flow-guard-classify.mjs';
 import { terminalDataArguments, terminalFileDestination, terminalOperation } from './flow-guard-terminal.mjs';
 import { guiOperation, screenCall } from './flow-guard-screen.mjs';
@@ -122,7 +122,21 @@ function reservePublicRequest(paths, tool, input, checked, policy, env) {
     return grant;
 }
 export function flowPre(input, env = process.env, presentation = 'hook', detail) {
+    try {
+        return checkCall(input, env, presentation, detail);
+    }
+    catch (error) {
+        if (!(error instanceof FlowPolicyError))
+            throw error;
+        if (detail)
+            detail.reason = 'policy_error';
+        return { permissionDecision: 'deny', permissionDecisionReason: error.message };
+    }
+}
+function checkCall(input, env, presentation, detail) {
     const policy = loadPolicy(env);
+    if (detail)
+        detail.mode = policy.mode;
     if (policy.mode === 'off')
         return undefined;
     const toolName = typeof input.tool_name === 'string' ? input.tool_name : '';

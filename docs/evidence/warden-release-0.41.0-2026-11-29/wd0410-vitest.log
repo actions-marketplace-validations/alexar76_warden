@@ -1,0 +1,9 @@
+
+ RUN  v5.0.5 <clean export of 5b32d6d36>/warden
+
+
+ Test Files  94 passed (94)
+      Tests  2303 passed (2303)
+   Start at  19:58:25
+   Duration  88.04s (tests 87%, import 6%, transform 5%, setup 1%)
+
