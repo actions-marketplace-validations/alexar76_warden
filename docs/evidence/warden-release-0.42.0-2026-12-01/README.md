@@ -29,7 +29,7 @@ Tests: 2307 passed (94 files).
 
 | | |
 |---|---|
-| Published | **blocked** — `/tmp/npmrc-aimarket-probe` and keychain `aicom-npm-aimarket` both return E401; need a fresh `NPM_TOKEN` for `alexar76` |
-| `dist.shasum` | local tarball `d11af77fddf4526f9319b17d01d84dedec22d9a9` (pending registry match) |
-| Registry tarball SHA-256 | pending |
-| `latest` | still `0.41.1` until publish |
+| Published | **live** — `@aimarket/warden@0.42.0` on `https://registry.npmjs.org/` as `alexar76` (PUT 202 staged → available ~17:09Z) |
+| `dist.shasum` | `d11af77fddf4526f9319b17d01d84dedec22d9a9` (registry matches local tarball) |
+| Registry tarball SHA-256 | `a2ea254b4ec2b60f32f3d34c09c706174c275d3a593a8da48c3b3fecde9f4398` (local; npm serves content-addressed tarball) |
+| `latest` | `0.42.0` |
