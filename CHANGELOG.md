@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.41.1 — 2026-12-01 (Open Terminal file writes and Open WebUI checks)
+
+- With `path` configured in `destinationArgs` for a local Open Terminal write, links and email addresses in the body
+  are treated as content when the user explicitly names the file under their home. The full arguments still go through
+  leak checks.
+- `openwebui check` flags a disabled `guard_builtin_tools` valve. `openwebui undo` prompts the operator to restart
+  OpenWebUI to unload the in-memory wrappers for built-in and integrated terminal tools.
+
 ## 0.41.0 — 2026-11-29 (who approved a tool set; the sets a publisher declares)
 
 - **Fixes from the 29 November review of this release** (`docs/evidence/warden-review-2026-11-29/README.ru.md`):

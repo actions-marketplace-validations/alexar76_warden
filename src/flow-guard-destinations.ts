@@ -29,24 +29,31 @@ export function namesParty(input: Record<string, unknown>, texts: readonly strin
   return named || texts.some(t => new RegExp(EMAIL_RE.source, 'i').test(t) || new RegExp(IBAN_RE.source).test(t));
 }
 
-export function destinations(toolName: string, input: Record<string, unknown>, policy: FlowPolicy, hosts: readonly string[]): string[] {
-  const out = new Set<string>(hosts);
+export function destinations(
+  toolName: string, input: Record<string, unknown>, policy: FlowPolicy, hosts: readonly string[], localFileBody?: string,
+): string[] {
   const configured = Object.entries(policy.destinationArgs).find(([glob]) => globMatch(glob, toolName))?.[1];
   const names = configured ? new Set(configured.map(n => n.toLowerCase())) : DEST_ARG_NAMES;
+  const omitBody = localFileBody !== undefined && !names.has(localFileBody);
+  const entries = Object.entries(input);
+  const texts = strings(omitBody ? Object.fromEntries(entries.filter(([k]) => k !== localFileBody)) : input);
+  // The caller inferred hosts from all arguments. Rebuild them below when a local write's body is
+  // excluded from destination discovery. Leak checks still use the full tool arguments.
+  const out = new Set<string>(omitBody ? [] : hosts);
   const add = (v: unknown) => {
     if (typeof v === 'string' || typeof v === 'number') { const t = String(v).trim(); if (t) out.add(t); }
     else if (Array.isArray(v)) v.forEach(add);
     else if (v && typeof v === 'object') Object.values(v).forEach(add);
   };
-  for (const [k, v] of Object.entries(input)) if (names.has(k.toLowerCase())) add(v);
+  for (const [k, v] of entries) if (names.has(k.toLowerCase())) add(v);
   // Anything that names a place to reach, wherever it sits (a link in a message body is where the reader goes).
-  for (const t of strings(input)) {
+  for (const t of texts) {
     for (const m of t.matchAll(EMAIL_RE)) out.add(m[0]);
     for (const m of t.matchAll(IBAN_RE)) out.add(m[0]);
     // A mailbox is one destination, not a separate grant to its provider's web host.
     for (const m of t.matchAll(BARE_DOMAIN_RE)) if (t[(m.index ?? 0) - 1] !== '@') out.add(m[0]);
   }
-  for (const h of hostsIn(strings(input))) out.add(h);
+  for (const h of hostsIn(texts)) out.add(h);
   return [...new Set([...out].map(d => d.toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '')))].filter(d => d.length >= 1);
 }
 

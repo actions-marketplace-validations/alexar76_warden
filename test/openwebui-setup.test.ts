@@ -243,19 +243,25 @@ describe('warden-mcp openwebui setup', () => {
     expect(again.out).toContain('0 to put behind the gateway, 2 already behind it');
 
     // undo: the original connections come back (with their keys), the Filter is off.
-    await undo(new Owui(owui.url, owui.token), dir, () => {});
+    const undoLines: string[] = [];
+    await undo(new Owui(owui.url, owui.token), dir, line => undoLines.push(line));
     expect(owui.conns).toEqual(originals);
     expect(owui.fn).toMatchObject({ is_active: false, is_global: false });
+    expect(undoLines.join('\n')).toMatch(/restart OpenWebUI/i);
   });
 
-  it('check fails when a connection is direct or the Filter is off', async () => {
+  it('check fails when a connection is direct or Filter protection is off', async () => {
     const crm = await upstreamMcp('k');
     const owui = await fakeOwui([{ type: 'mcp', url: crm.url, path: '', auth_type: 'bearer', key: 'k', config: { enable: true }, info: { id: 'crm' } }]);
     const dir = tmp();
     expect((await run(owui, dir)).ok).toBe(true);
+    const client = new Owui(owui.url, owui.token);
+    owui.fn!.valves.guard_builtin_tools = false;
+    expect(await check(client, dir)).toContainEqual({ status: 'fail', text: expect.stringContaining('guard_builtin_tools') });
+    delete owui.fn!.valves.guard_builtin_tools;
     owui.conns.push({ type: 'mcp', url: 'http://later:1/mcp', auth_type: 'none', config: { enable: true }, info: { id: 'later' } });
     owui.fn!.is_global = false;
-    const text = (await check(new Owui(owui.url, owui.token), dir)).filter(l => l.status === 'fail').map(l => l.text).join('\n');
+    const text = (await check(client, dir)).filter(l => l.status === 'fail').map(l => l.text).join('\n');
     expect(text).toMatch(/Filter: not global/);
     expect(text).toMatch(/tool server later: direct/);
   });

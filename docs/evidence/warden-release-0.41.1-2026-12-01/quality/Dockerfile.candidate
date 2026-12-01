@@ -1,0 +1,15 @@
+# WARDEN 0.41.1 for HISTOR: declared-readers-20261128 (= sha256:f721b514…)
+# with vendored WARDEN replaced by the release archive of 0.41.1 (sha256 8f48d9570d61cf5c69467edc2a5288adb59766cd1c6db038bf66b6e9718a32da)
+# and matching source under /opt/warden-source/src. Nothing of HISTOR's own code changes.
+FROM histor-histor:declared-readers-20261128
+USER 0:0
+RUN rm -rf /app/scanner/node_modules/@aimarket/warden /opt/warden-source/src
+COPY package/ /app/scanner/node_modules/@aimarket/warden/
+COPY src/ /opt/warden-source/src/
+LABEL skopos.source.commit="19851f064009918c615db2103e66c6e13cf80b72" \
+      aicom.histor.overlay="warden-0411-prod-20261201" \
+      org.aimarket.release.candidate="warden-0.41.1" \
+      org.aimarket.release.tarball-sha256="8f48d9570d61cf5c69467edc2a5288adb59766cd1c6db038bf66b6e9718a32da" \
+      org.aimarket.release.warden-build="602fe38fe05a6bd8ce2580cbb77285414a074f0d65885c9ad2373f94d5a33070"
+USER 65532:65532
+RUN node --input-type=module -e "import {readFileSync} from 'node:fs'; const p=JSON.parse(readFileSync('/app/scanner/node_modules/@aimarket/warden/package.json','utf8')); if(p.name!=='@aimarket/warden'||p.version!=='0.41.1') process.exit(1)"

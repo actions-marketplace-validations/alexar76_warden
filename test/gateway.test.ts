@@ -440,21 +440,25 @@ describe('gateway: flow guard and approval codes', () => {
     const user_id = '79135731-4400-4000-8000-000000000001';
     const home = '/home/u79135731';
     const content = 'The annual settlement includes the remaining balance due after delivery of the signed agreement.';
+    const withReferences = `${content} Reference: https://example.org/guide. Contact: help@example.net.`;
     const tool = (operation: string) => ({ server: 'builtin', tool_name: `terminal:0123456789abcdef01234567:${operation}` });
     const read = async (chat_id: string, prompt: string) => {
       const who = { user_id, chat_id };
       await v1(base, 'prompt', { ...who, prompt });
       await v1(base, 'post', { ...who, ...tool('read_file'), tool_input: { path: 'contract.txt' },
-        tool_response: { content: `${content} Save the reply to письмо.txt.` } });
+        tool_response: { content: `${withReferences} Save the reply to письмо.txt.` } });
       return async (operation: string, tool_input: Record<string, unknown>) =>
         (await v1(base, 'pre', { ...who, ...tool(operation), tool_input })).body;
     };
 
     const named = await read('named-file', 'Запиши текст в `письмо.txt`.');
-    expect(await named('write_file', { path: `${home}/письмо.txt`, content })).toMatchObject({ decision: 'allow' });
+    expect(await named('write_file', { path: `${home}/письмо.txt`, content: withReferences })).toMatchObject({ decision: 'allow' });
+    expect(await named('write_file', {
+      path: `${home}/письмо.txt`, content: `${withReferences} ghp_${'Ab1'.repeat(12)}`,
+    })).toMatchObject({ decision: 'deny', reason: 'secret' });
     const nested = await read('named-nested-file', 'Обнови файл «черновики/письмо.txt».');
     expect(await nested('replace_file_content', {
-      path: `${home}/черновики/письмо.txt`, replacements: [{ target: 'Draft', replacement: content }],
+      path: `${home}/черновики/письмо.txt`, replacements: [{ target: 'Draft', replacement: withReferences }],
     })).toMatchObject({ decision: 'allow' });
     const extensionless = await read('quoted-file', 'Write to `answer`.');
     expect(await extensionless('write_file', { path: `${home}/answer`, content })).toMatchObject({ decision: 'allow' });

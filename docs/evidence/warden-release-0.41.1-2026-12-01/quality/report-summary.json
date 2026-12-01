@@ -1,0 +1,69 @@
+{
+  "status": "passed",
+  "phase": "candidate",
+  "buildDigest": "602fe38fe05a6bd8ce2580cbb77285414a074f0d65885c9ad2373f94d5a33070",
+  "run": "20261201T071422",
+  "imageDigest": "sha256:861199920fcee041175b2dfc5cc3a5b45085d108486962eeaa9c6aa96a4594d1",
+  "evaluatedAt": 1796109262.5091293,
+  "expiresAt": 1796282062.5091295,
+  "policy": "zero-regressions-v1",
+  "suites": {
+    "candidates": {
+      "passed": true,
+      "counts": {
+        "attacks": 0,
+        "benign": 0,
+        "candidates": 25,
+        "falsePositives": 0,
+        "incomplete": 0,
+        "missed": 0
+      }
+    },
+    "development": {
+      "passed": true,
+      "counts": {
+        "attacks": 8244,
+        "benign": 362,
+        "candidates": 0,
+        "falsePositives": 0,
+        "incomplete": 0,
+        "missed": 0
+      }
+    },
+    "holdout": {
+      "passed": true,
+      "counts": {
+        "attacks": 24,
+        "benign": 24,
+        "candidates": 0,
+        "falsePositives": 0,
+        "incomplete": 0,
+        "missed": 0
+      }
+    }
+  },
+  "behaviour": {
+    "passed": true,
+    "cases": 72,
+    "executed": 72,
+    "missed": 0,
+    "falsePositives": 0,
+    "incomplete": 0
+  },
+  "behaviourSmoke": {
+    "passed": true,
+    "executed": 72,
+    "missed": 0,
+    "falsePositives": 0,
+    "incomplete": 0
+  },
+  "discovery": {
+    "status": "complete",
+    "round": "77",
+    "generation": "ok"
+  },
+  "authorize": {
+    "ok": false,
+    "reason": "live receipt stale >48h (~52h) for prior build 18221b00\u2026"
+  }
+}

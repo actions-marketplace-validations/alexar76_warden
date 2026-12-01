@@ -388,9 +388,13 @@ export async function check(owui: Owui, dir: string): Promise<CheckLine[]> {
     const f = await owui.req<{ is_active?: boolean; is_global?: boolean } | null>('GET', `/api/v1/functions/id/${FILTER_ID}`);
     const v = await owui.req<Record<string, unknown> | null>('GET', `/api/v1/functions/id/${FILTER_ID}/valves`) ?? {};
     const wired = v.gateway_url === s.gatewayUrl && v.token === token && v.approve_token === (env.WARDEN_APPROVE_TOKEN ?? '');
-    out.push(f?.is_active && f?.is_global && wired
-      ? { status: 'ok', text: 'Filter: installed, active, global, pointed at the gateway' }
-      : { status: 'fail', text: `Filter: ${!f?.is_active ? 'not active' : !f?.is_global ? 'not global' : 'valves do not match the gateway (URL or tokens)'}` });
+    if (!f?.is_active || !f.is_global || !wired) {
+      out.push({ status: 'fail', text: `Filter: ${!f?.is_active ? 'not active' : !f.is_global ? 'not global' : 'valves do not match the gateway (URL or tokens)'}` });
+    } else if (v.guard_builtin_tools === false) {
+      out.push({ status: 'fail', text: 'Filter: guard_builtin_tools is off. Enable it to check built-in and integrated terminal calls.' });
+    } else {
+      out.push({ status: 'ok', text: 'Filter: installed, active, global, pointed at the gateway' });
+    }
   } catch (e) {
     // OpenWebUI answers 401 (not 404) for a Function it does not have.
     out.push({ status: 'fail', text: e instanceof OwuiError && (e.status === 401 || e.status === 404) ? 'Filter: not installed' : `Filter: could not read it (${e instanceof Error ? e.message : 'error'})` });
@@ -634,6 +638,7 @@ export async function undo(owui: Owui, dir: string, log: (m: string) => void = m
     try { docker(['compose', '-p', s.project, '--project-directory', dir, '-f', join(dir, 'docker-compose.yml'), 'down']); log('Gateway stopped (state/ is kept).'); }
     catch { log(`Could not stop the gateway: docker compose -p ${s.project} down`); }
   } else if (s.pid) { try { process.kill(s.pid, 'SIGTERM'); log('Gateway process stopped.'); } catch { log('Gateway process was not running.'); } }
+  if (f) log('Restart OpenWebUI to finish undo for its built-in and integrated terminal tools.');
   log(`The files stay in ${dir} (tokens and keys in .env); remove the folder when you no longer need them.`);
 }
 

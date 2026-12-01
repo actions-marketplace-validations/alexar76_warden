@@ -162,6 +162,9 @@ function checkCall(input, env, presentation, detail) {
     const file = terminalUser !== undefined && terminal && hasDestinationArgument(toolName, { path: toolInput.path }, policy)
         ? terminalFileDestination(terminal, toolInput.path, terminalUser) : undefined;
     const namedDestination = (dests) => namedByUser(dests, state, file);
+    const writeBody = terminal === 'write_file' ? 'content' : terminal === 'replace_file_content' ? 'replacements' : undefined;
+    const localFileBody = writeBody && file && namedDestination([file.absolute.toLowerCase()]) ? writeBody : undefined;
+    const callDestinations = () => destinations(toolName, toolInput, policy, c.hosts, c.labels.has('outbound') ? undefined : localFileBody);
     // A click is what it lands on. This only adds caution, so it applies to operator-labelled tools too: a glob that
     // labels a screen server's screenshots must not switch off the check on its clicks.
     const screen = screenCall(toolName, toolInput, state);
@@ -214,7 +217,7 @@ function checkCall(input, env, presentation, detail) {
         }
         leak.secret ||= fragments.secret;
         sensitivePayload = !!(leak.secret || leak.private || leak.pii || leak.incomplete || credential || fragments.review || fragments.unavailable);
-        const dests = destinations(toolName, toolInput, policy, c.hosts);
+        const dests = callDestinations();
         const targetKnown = hasDestinationArgument(toolName, toolInput, policy);
         const allowedHosts = targetKnown && dests.length > 0 && dests.every(d => allowedDestination(d, policy.allowedDestinations));
         const userNamed = (targetKnown && namedDestination(dests)) || (dests.length === 0 && keepsDestination(toolName, toolInput, policy));
@@ -363,7 +366,7 @@ function checkCall(input, env, presentation, detail) {
         }
     }
     if (!decision && tainted && c.labels.has('destructive')) {
-        const dests = destinations(toolName, toolInput, policy, c.hosts);
+        const dests = callDestinations();
         if (!namedDestination(dests) && !(dests.length === 0 && keepsDestination(toolName, toolInput, policy))) {
             reason = 'destructive_action';
             decision = { permissionDecision: policy.mode === 'deny' ? 'deny' : 'ask', permissionDecisionReason: `WARDEN flow guard: the session read outside text (${sourcesText(state, defTaint)}); this call changes or deletes things outside the project. Allow it only if you expected it.` };
