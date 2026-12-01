@@ -247,7 +247,10 @@ export class Decider {
     this.grants = new GrantStore(join(config.stateDir, 'gateway', 'approvals'), () => this.now());
     this.expiredDir = join(config.stateDir, 'gateway', 'expired');
     mkdirSync(this.expiredDir, { recursive: true, mode: 0o700 });
-    this.masker = new Masker(config.mask, env, () => this.now(), config.servers.flatMap(s => Object.values(s.headers)));
+    const serverCredentials = config.servers.flatMap(s => [
+      ...Object.values(s.headers), ...(s.openwebuiUserEmailToken ? [s.openwebuiUserEmailToken] : []),
+    ]);
+    this.masker = new Masker(config.mask, env, () => this.now(), serverCredentials);
   }
 
   /** The masking session of a chat. A call with no chat id gets a session of its own: its placeholders cannot come back. */

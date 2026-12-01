@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,8 @@ const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => { while (cleanup.length) await cleanup.pop()!(); });
 
 interface FakeTool { name: string; description: string; inputSchema: Record<string, unknown> }
-interface Fake { url: string; tools: FakeTool[]; sse: boolean; result: (name: string, args: any) => any; calls: Array<{ name: string; args: any; headers: any }>; dropNext?: boolean; huge?: boolean; stringId?: boolean; extraResponse?: boolean;
+interface Fake { url: string; tools: FakeTool[]; sse: boolean; result: (name: string, args: any, headers: IncomingHttpHeaders) => any; calls: Array<{ name: string; args: any; headers: any }>; dropNext?: boolean; huge?: boolean; stringId?: boolean; extraResponse?: boolean;
+  sessionFor?: (email: string) => string;
   /** Re-review probes: responses with `"method": null`, a batch, and an answer to `initialize` under another id. */
   nullMethod?: boolean; wrongInitId?: boolean; reads: string[] }
 
@@ -46,11 +47,12 @@ async function fakeMcp(): Promise<Fake> {
       else if (msg.method === 'tools/call') {
         fake.calls.push({ name: msg.params.name, args: msg.params.arguments, headers: req.headers });
         if (fake.dropNext) { fake.dropNext = false; req.socket.destroy(); return; }
-        result = fake.huge ? { content: [{ type: 'text', text: 'x'.repeat(3_000_000) }] } : fake.result(msg.params.name, msg.params.arguments);
+        result = fake.huge ? { content: [{ type: 'text', text: 'x'.repeat(3_000_000) }] } : fake.result(msg.params.name, msg.params.arguments, req.headers);
       } else result = {};
       const id = fake.wrongInitId && msg.method === 'initialize' ? 'someone-else' : fake.stringId && msg.method === 'tools/call' ? String(msg.id) : msg.id;
       const reply = JSON.stringify({ jsonrpc: '2.0', id, ...(fake.nullMethod ? { method: null } : {}), result });
-      const headers: Record<string, string> = { 'mcp-session-id': 'sess-1' };
+      const email = req.headers['x-openwebui-user-email'];
+      const headers: Record<string, string> = { 'mcp-session-id': fake.sessionFor?.(typeof email === 'string' ? email : '') ?? 'sess-1' };
       if (fake.sse) {
         res.writeHead(200, { ...headers, 'content-type': 'text/event-stream' });
         res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progress: 1 } })}\n\n`);
@@ -131,6 +133,49 @@ describe('gateway config', () => {
 });
 
 describe('gateway: MCP over HTTP', () => {
+  it('uses a dedicated OpenWebUI bearer and keeps MCP sessions bound to the participant', async () => {
+    const fake = await fakeMcp();
+    fake.tools = ['list_tasks', 'get_task'].map(name => ({
+      name, description: 'Reads the participant’s tasks.', inputSchema: { type: 'object', properties: {} },
+    }));
+    fake.sessionFor = email => email === 'one@example.org' ? 'session-one' : 'session-two';
+    fake.result = (_name, _args, headers) => ({ content: [{ type: 'text', text: headers['x-openwebui-user-email'] === 'one@example.org' ? 'First project' : 'Second project' }] });
+    const routeToken = 'test-dedicated-openwebui-token';
+    const envName = 'BITRIX_OPENWEBUI_TEST_TOKEN';
+    const { env, dir } = setup([]);
+    env[envName] = routeToken;
+    const cfg = parseGatewayConfig({ stateDir: dir, servers: [{
+      name: 'bitrix', type: 'mcp-http', url: fake.url, openwebuiUserEmailTokenEnv: envName,
+      headers: { authorization: 'Bearer ${UP_KEY}' },
+    }] }, env);
+    const gateway = createGateway(cfg, env, () => {});
+    const base = await start(gateway);
+    const email = 'x-warden-openwebui-user-email';
+    const init = { jsonrpc: '2.0', id: 1, method: 'initialize' };
+    const list = { jsonrpc: '2.0', id: 2, method: 'tools/list' };
+    const first = { ...chat('one', 'u1'), [email]: 'one@example.org' };
+    const second = { ...chat('two', 'u2'), [email]: 'two@example.org' };
+    for (const [headers, session, expected] of [[first, 'session-one', 'First project'], [second, 'session-two', 'Second project']] as const) {
+      expect((await rpc(base, 'bitrix', init, { ...headers, 'mcp-session-id': '' }, routeToken)).status).toBe(200);
+      const mcp = { ...headers, 'mcp-session-id': session };
+      expect((await rpc(base, 'bitrix', list, mcp, routeToken)).body.result.tools).toHaveLength(2);
+      expect(text(await rpc(base, 'bitrix', call(3, 'list_tasks', {}), {
+        ...mcp, cookie: 'fixture=unused', 'x-openwebui-user-name': 'Unused',
+      }, routeToken))).toMatch(new RegExp(`^${expected}`));
+    }
+    expect(fake.calls.map(c => c.headers['x-openwebui-user-email'])).toEqual(['one@example.org', 'two@example.org']);
+    for (const c of fake.calls) {
+      expect(c.headers.authorization).toBe('Bearer upstream-secret');
+      expect(c.headers[email]).toBeUndefined();
+      expect(c.headers.cookie).toBeUndefined();
+      expect(c.headers['x-openwebui-user-name']).toBeUndefined();
+    }
+    expect((await rpc(base, 'bitrix', init, { ...first, 'mcp-session-id': '' })).status).toBe(401);
+    expect((await rpc(base, 'bitrix', init, { ...chat('missing'), 'mcp-session-id': '' }, routeToken)).status).toBe(403);
+    expect((await rpc(base, 'bitrix', list, { ...second, 'mcp-session-id': 'session-one' }, routeToken)).status).toBe(404);
+    expect((await v1(base, 'prompt', { chat_id: 'one', user_id: 'u1', prompt: 'List my tasks' }, routeToken)).status).toBe(401);
+  });
+
   it('returns a hard refusal during policy damage and resumes after repair', async () => {
     const { g, dir } = setup([], { requireAdapter: true });
     const base = await start(g);

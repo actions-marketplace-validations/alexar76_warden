@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.42.0 — 2026-12-01 (Open WebUI MCP identity and Docker networks)
+
+- Use `openwebui setup --forward-user-email NAME` for MCP servers such as Bitrix24 that need the current
+  participant's email. The gateway authenticates the Open WebUI connection with a dedicated token, forwards the
+  email from the user's account, and binds MCP sessions to that user.
+- Use `--upstream-network NAME` to connect the Docker gateway to an additional network, such as LiteLLM's. The
+  selected networks carry over to subsequent runs of `setup`.
+- For MCP connections that require a user email, `setup` verifies that Open WebUI can list vetted tools through
+  the gateway before updating Open WebUI. `check` also verifies the email template and the tool list.
+
 ## 0.41.1 — 2026-12-01 (Open Terminal file writes and Open WebUI checks)
 
 - With `path` configured in `destinationArgs` for a local Open Terminal write, links and email addresses in the body

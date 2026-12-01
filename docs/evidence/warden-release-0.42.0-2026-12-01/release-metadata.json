@@ -1,0 +1,19 @@
+{
+  "id": "@aimarket/warden@0.42.0",
+  "file": "aimarket-warden-0.42.0.tgz",
+  "sha256": "a2ea254b4ec2b60f32f3d34c09c706174c275d3a593a8da48c3b3fecde9f4398",
+  "shasum": "d11af77fddf4526f9319b17d01d84dedec22d9a9",
+  "integrity": "sha512-oyXlLsLNkz1dUrPQvYHs28kaKEBBlcLYS7KPkN2OOmdKOE6e2uCAO/W5tBPLnvhTeN3JhMyHZuJeJWgud6cZ9w==",
+  "buildDigest": "fe2f5a3a33de472314c1dcde9db39d1572b5de7f5d8259f09fbd07a6d541722a",
+  "entryCount": 524,
+  "sourceCommit": "239abcbeaefb38c7c37d0dd10e669e6fb32bedaf",
+  "verification": {
+    "testFilesPassed": 94,
+    "testsPassed": 2307,
+    "openWebUI": "0.11.4",
+    "gatewayMode": "audit",
+    "smoke": "Two Docker networks, test MCP, two user accounts, two tools",
+    "momus": "candidate passed run 20261201T161658 digest fe2f5a3a\u2026 image sha256:8d1424bb\u2026",
+    "npm": "blocked: npm whoami E401 (stale token)"
+  }
+}

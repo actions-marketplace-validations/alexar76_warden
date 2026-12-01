@@ -23,6 +23,8 @@ export interface GatewayServer {
   url: string;
   /** Sent to the tool server on every request; `${NAME}` is replaced by that environment variable. */
   headers: Record<string, string>;
+  /** Dedicated incoming bearer for OpenWebUI's verified user email on this MCP route. */
+  openwebuiUserEmailToken?: string;
   /** OpenAPI only: where the spec is, relative to `url`. Default `openapi.json`. */
   specPath?: string;
 }
@@ -63,7 +65,8 @@ const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const HEADER = /^[A-Za-z0-9-]{1,100}$/;
 const KEYS = new Set(['listen', 'tokenEnv', 'approveTokenEnv', 'chatHeader', 'userHeader', 'servers', 'stateDir', 'flowPolicy',
   'policy', 'results', 'approvePhrase', 'approvalTtlSeconds', 'retentionDays', 'maxBodyBytes', 'upstreamTimeoutMs', 'requireAdapter', 'mask']);
-const SERVER_KEYS = new Set(['name', 'type', 'url', 'headers', 'specPath']);
+const SERVER_KEYS = new Set(['name', 'type', 'url', 'headers', 'specPath', 'openwebuiUserEmailTokenEnv']);
+export const OPENWEBUI_EMAIL_INPUT = 'X-WARDEN-OpenWebUI-User-Email';
 
 function obj(v: unknown, what: string): Record<string, unknown> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${what} must be an object`);
@@ -120,6 +123,7 @@ export function parseGatewayConfig(raw: unknown, env: NodeJS.ProcessEnv = proces
   };
   if (!Array.isArray(r.servers)) throw new Error('servers must be a list');
   const names = new Set<string>();
+  const incomingTokens = new Set([token, approveToken]);
   const servers = r.servers.map((s, i): GatewayServer => {
     const o = obj(s, `servers[${i}]`);
     for (const k of Object.keys(o)) if (!SERVER_KEYS.has(k)) throw new Error(`Unknown servers[${i}] field ${k}`);
@@ -134,7 +138,24 @@ export function parseGatewayConfig(raw: unknown, env: NodeJS.ProcessEnv = proces
     }
     const specPath = o.specPath === undefined ? undefined : String(o.specPath);
     if (specPath !== undefined && (o.type !== 'openapi' || !/^[A-Za-z0-9_./-]{1,200}$/.test(specPath) || specPath.includes('..'))) throw new Error(`servers[${i}].specPath must be a relative path, for openapi servers`);
-    return { name: o.name, type: o.type, url: url(o.url, `servers[${i}].url`), headers, ...(specPath ? { specPath } : {}) };
+    let openwebuiUserEmailToken: string | undefined;
+    if (o.openwebuiUserEmailTokenEnv !== undefined) {
+      const field = `servers[${i}].openwebuiUserEmailTokenEnv`;
+      const name = o.openwebuiUserEmailTokenEnv;
+      if (o.type !== 'mcp-http' || typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        throw new Error(`${field} must name an environment variable for an MCP server`);
+      }
+      openwebuiUserEmailToken = env[name];
+      if (!openwebuiUserEmailToken || openwebuiUserEmailToken.length < 24 || incomingTokens.has(openwebuiUserEmailToken)) {
+        throw new Error(`${field} requires a distinct random token of at least 24 characters`);
+      }
+      if ('x-openwebui-user-email' in headers || OPENWEBUI_EMAIL_INPUT.toLowerCase() in headers) {
+        throw new Error(`${field} conflicts with a static user email header`);
+      }
+      incomingTokens.add(openwebuiUserEmailToken);
+    }
+    return { name: o.name, type: o.type, url: url(o.url, `servers[${i}].url`), headers, ...(specPath ? { specPath } : {}),
+      ...(openwebuiUserEmailToken ? { openwebuiUserEmailToken } : {}) };
   });
   const dirOf = (v: unknown, what: string) => {
     if (typeof v !== 'string' || !v) throw new Error(`${what} must be a path`);

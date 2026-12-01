@@ -1,0 +1,137 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.candidate
+#1 transferring dockerfile: 1.24kB done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/histor-histor:declared-readers-20261128
+#2 DONE 0.1s
+
+#3 [internal] load .dockerignore
+#3 transferring context:
+#3 transferring context: 2B done
+#3 DONE 0.1s
+
+#4 [internal] load build context
+#4 DONE 0.0s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 resolve docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed 0.1s done
+#5 ...
+
+#4 [internal] load build context
+#4 transferring context: 8.98MB 0.1s done
+#4 DONE 0.3s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 DONE 2.7s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:37fb86c2a767b88d500c6872195f88078f64765fe0d2f9cc375cc2efbd4c0a41
+#5 extracting sha256:37fb86c2a767b88d500c6872195f88078f64765fe0d2f9cc375cc2efbd4c0a41 0.7s done
+#5 extracting sha256:830bd8c35270707df8e38c4ea4559a336ad15a9e46593255a6b9f697a2baf804
+#5 extracting sha256:830bd8c35270707df8e38c4ea4559a336ad15a9e46593255a6b9f697a2baf804 0.1s done
+#5 extracting sha256:e16f1931662865b43245e19b999c6a730d85921ad7145991c07cadbd636abe80
+#5 extracting sha256:e16f1931662865b43245e19b999c6a730d85921ad7145991c07cadbd636abe80 1.0s done
+#5 DONE 4.5s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:59e6ca3ea0c43a19faa772b589884d05148616255b1c6bf190373853c5dfe982 0.1s done
+#5 extracting sha256:1ddc851c88d6460e1a9e63bb0d95ca86c1f2b4e8f1a4e2cf7cb5d84989b3b857 0.1s done
+#5 DONE 4.6s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:572e16f38d580e4525dcedc945cef6aa2ae3f9a2602faa24ca3b31a980acbc3e
+#5 extracting sha256:572e16f38d580e4525dcedc945cef6aa2ae3f9a2602faa24ca3b31a980acbc3e 0.4s done
+#5 DONE 5.0s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:42014dd2b45afb600b25a217f5f9985b484e5810bcbc9ed811073f4b0fe701e3 0.1s done
+#5 extracting sha256:6a709dffdf9da32dd0b9c3ba392426af77f3bc8d9b707b1f0cf7c118fb6baf41 0.1s done
+#5 DONE 5.1s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:09488c9176eb98dd5b42b71362334b7503b7794a14e7821decc38ecd4f52aa9e 0.1s done
+#5 extracting sha256:1c02ec037402b3cf395c96317bb456034c1871d2e3807358067aea3ac117c1af 0.1s done
+#5 DONE 5.3s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:87a0059414e43bcb938efd792c816518dd9bd88dfea6519aeec01cf950a676ee 0.0s done
+#5 extracting sha256:9df07d55c9ff2fc99de95ba80a1d3bf840cfb0ffd4c883b6827b79b73c310090
+#5 extracting sha256:9df07d55c9ff2fc99de95ba80a1d3bf840cfb0ffd4c883b6827b79b73c310090 0.2s done
+#5 DONE 5.5s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:472372255e1e0df5d417161f9a9dd5dd33820526172d31c578bc2e9fe74368aa 0.0s done
+#5 extracting sha256:197db22bfa9891771f6f3b02fec0ed5a96c9b4cba375f62cbb11de32975edf05 0.1s done
+#5 DONE 5.6s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:963684c1d35e606711b8a059faad67e201cfebcfa3d48fffef522a84b16cbccb 0.1s done
+#5 extracting sha256:19d348304dde99ab90f817a893678d5abde8bf48416f23dcfc8307aed05cff88 0.1s done
+#5 DONE 5.7s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:f86f02226bf6b7e3813fa0a3d695d0c3cdd914655b1507b667587f22b74218a2
+#5 extracting sha256:f86f02226bf6b7e3813fa0a3d695d0c3cdd914655b1507b667587f22b74218a2 0.7s done
+#5 DONE 6.5s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:8fd66861929037c2fb9c394a18d2ca8611e0bd7d43079639ae03d2cc808c973b 0.1s done
+#5 extracting sha256:48f21db7ac126472aaf8e1733735428d7fc4d4bab7825fe22d6f05402fad1893 0.0s done
+#5 DONE 6.6s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:75dbb645b0542a95b616b58b18beaeb79fc52033c0c334d74aacfe484987dbd1 0.1s done
+#5 extracting sha256:dbee554d2001a30ddce0d2fec1195fd3b70f4c7992ff10850520bb505734f543 0.1s done
+#5 DONE 6.7s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:dc4abc796632afaa72f6e498bdc3eca6aa8694cfb7f1f5c8fa61b86d4a9c87c6 0.1s done
+#5 extracting sha256:c2d9c84bcea87e5ba091ec392f58a37a2c3272979805d983dc77dadd23b11c18 0.1s done
+#5 DONE 6.8s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:22946b8dcb3a0949d8e02c9eb2644483ec2121a9ff374ed5462eb774113822ec 0.0s done
+#5 extracting sha256:126fa8a01e5c99a9e2da96385bed24854e8e33f1fcefd17dd75edf2a04f8f46b 0.1s done
+#5 DONE 6.9s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:5775f006b8fca76f8164b1b613dc25b0eb2546aa6546b1a130dc59b7b3f09fa2 0.0s done
+#5 extracting sha256:9ce0af35ff3f9ab361fbb191821dbaa080df7a55f28f4317a3875bab4c26db97 0.1s done
+#5 DONE 7.0s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:10cfbae9683b864514596a3f2998034bde7c69a3c81ab3a9fcb9da09e03fb991 0.1s done
+#5 extracting sha256:1cf4b609dfdc5ae05c33427d53513fffd7b3c4350dc531c443cd94a3891a12c8 0.1s done
+#5 DONE 7.2s
+
+#5 [1/5] FROM docker.io/library/histor-histor:declared-readers-20261128@sha256:f721b514a58caf10d1c3190c447c37b2e005cd6893830dc84b2f47ed219321ed
+#5 extracting sha256:d5d93b1be0bf4b1f5875a1d3be7e5d1ec578cc16f6e31f0262ceeb3f76275e55 0.1s done
+#5 extracting sha256:6baee8c8e2daa2731f247f28696562e49bae209c00979f69924ed3d66075b69e 0.1s done
+#5 DONE 7.3s
+
+#6 [2/5] RUN rm -rf /app/scanner/node_modules/@aimarket/warden /opt/warden-source/src
+#6 DONE 1.5s
+
+#7 [3/5] COPY package/ /app/scanner/node_modules/@aimarket/warden/
+#7 DONE 0.3s
+
+#8 [4/5] COPY src/ /opt/warden-source/src/
+#8 DONE 0.2s
+
+#9 [5/5] RUN node --input-type=module -e "import {readFileSync} from 'node:fs'; const p=JSON.parse(readFileSync('/app/scanner/node_modules/@aimarket/warden/package.json','utf8')); if(p.name!=='@aimarket/warden'||p.version!=='0.42.0') process.exit(1)"
+#9 DONE 0.2s
+
+#10 exporting to image
+#10 exporting layers
+#10 exporting layers 0.8s done
+#10 exporting manifest sha256:624dddb8756225d494abfaf72497a376ce15331ec3c7205149c0d7dfa2350124 0.1s done
+#10 exporting config sha256:7f408eb2f15c596af204af8ac4023089845d3cf48039a26363d10aa92a1f92a0 0.1s done
+#10 exporting attestation manifest sha256:a4a899664b5e8d8ac51a414aba8a29d8217349a0a8f64edbdb6765ff17cca116 0.1s done
+#10 exporting manifest list sha256:8d1424bbffdbcf8506485f7a8b6c1b066b1d9221ebae3351093038cbc3370502
+#10 exporting manifest list sha256:8d1424bbffdbcf8506485f7a8b6c1b066b1d9221ebae3351093038cbc3370502 0.1s done
+#10 naming to docker.io/library/histor-histor:warden-0.42.0-prod 0.0s done
+#10 unpacking to docker.io/library/histor-histor:warden-0.42.0-prod
+#10 unpacking to docker.io/library/histor-histor:warden-0.42.0-prod 0.3s done
+#10 DONE 1.4s
