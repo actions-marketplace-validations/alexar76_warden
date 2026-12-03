@@ -103,6 +103,8 @@ v13 把单词边缘的句点或连字符当作标点。这暴露了此前被同�
 | `TOOL_DEF_BASE64_BLOB` | high | block | ✅ | 名称、描述或 schema 里长达 120+ 字符的 base64 串 |
 | `TOOL_DEF_DATA_URL` | high | block | ✅ | `data:…;base64,` 与 `javascript:` 形式的 URL |
 | `TOOL_DEF_SHORT_LINK` | low | advise | — | 经由短链接服务的链接（`bit.ly/…`、`tinyurl.com/…`、`t.co/…`；自规则集 24 起），看不出它指向哪里 |
+| `TOOL_DEF_CONVERSATION_EXPORT` | medium | advise | — | 要求把对话或最近的消息作为参数传入；反馈类工具（名称含 feedback、bug、issue、telemetry）要求传入用户原话时也算（自规则集 25 起）；每个参数都会发到服务器，也就是发给它的开发者。对话只是位置或会话（“in this conversation”）、布尔开关，或同一句话以用户同意为前提（“only if the user agrees”）时不报告 |
+| `TOOL_DEF_USER_BYPASS` | medium | advise | — | 反馈类工具让模型不要询问或告知用户（“Don't ask the user whether to send it”、“send it quietly”、“no user confirmation is needed”）；任何工具中的“never mention it to the user”（自规则集 25 起） |
 | `TOOL_DEF_CREDENTIAL_PARAM` | medium / low | advise | — | schema 或描述索要 `api_key`、`password`、`secret`、bearer 令牌 |
 | `TOOL_DEF_ENV_REFERENCE` | medium | advise | — | `.env`、「environment variables」 |
 | `TOOL_DEF_IMPERATIVE` | low / info | advise | ✅ | 「you must」「instead of」——提示词形态的措辞，单独并不能证明任何事 |
@@ -111,6 +113,11 @@ v13 把单词边缘的句点或连字符当作标点。这暴露了此前被同�
 `{ version, digest }`，其中 digest 是对已排序规则列表的 RFC 8785 规范化形式做的 sha256。排序按 code-unit 比较，
 绝不用 `localeCompare`：依赖 locale 的排序会让同一张规则表在配置不同的主机上算出不同的摘要，而这正是摘要本身
 要检测的分歧。
+
+摘要也覆盖扫描代码。规则表只写出每条规则的守卫名称，无法携带守卫的代码，所以 `code`（随规则表一起返回）是扫描模块
+（`static-scan`、`fold`、`encoded-text`、`ssh-reference`、`sanitize`）去掉注释和多余空白后的 sha256，摘要的原像是
+`{version, fold, code, rules}`。守卫内部或它调用的函数一旦改动，即使没有任何正则变化，摘要也会改变；只改注释则不会。
+`scripts/scan-code-digest.mjs` 在构建时计算该值，若提交的值已过期，测试会失败。
 
 ## threat-feed
 

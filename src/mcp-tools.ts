@@ -462,7 +462,7 @@ export const MCP_TOOLS: McpToolDef[] = [
       "Return the in-force static-scan ruleset: version, digest, and every rule's code, severity, tier (block vs advise), surfaces (name / description / inputSchema / title / outputSchema / annotations / metadata), optional regex source, and named guards. A recorded verdict is only reproducible together with this identity.\n\n" +
       "When to use: explain a finding code, confirm the current ruleset version and digest, or re-run a scan with the same table. include_source=true adds the regex source and flags for an independent re-implementation.\n\n" +
       "When NOT to use: evaluating a live tools/list (static_scan_tools or vet_mcp_server — those apply the table). This tool does not scan anything.\n\n" +
-      "Behaviour: local snapshot of the compiled rule table, no network, no mutation. Digest is sha256 over the RFC 8785 form of {version, fold, rules} (each rule carries its `raw` flag).\n\n" +
+      "Behaviour: local snapshot of the compiled rule table, no network, no mutation. Digest is sha256 over the RFC 8785 form of {version, fold, code, rules} (each rule carries its `raw` flag; `code` is the hash of the scanning code, so a guard change moves the digest).\n\n" +
       "Returns the ruleset object. Example: list_scan_rules({ include_source: false }).",
     annotations: {
       title: "List the published WARDEN static-scan rule table",
@@ -486,11 +486,12 @@ export const MCP_TOOLS: McpToolDef[] = [
     outputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["version", "fold", "digest", "rules"],
+      required: ["version", "fold", "code", "digest", "rules"],
       properties: {
         version: { type: "string", description: "Monotonic ruleset version." },
         fold: { type: "string", description: "Identity of the text normalisation applied before a non-raw rule is matched." },
-        digest: { type: "string", description: "sha256-<base64> of the canonical rule table (preimage {version, fold, rules})." },
+        code: { type: "string", description: "sha256-<base64> of the scanning code (guards, their helpers, the fold), comments and whitespace removed: the part of the rules a regex cannot show." },
+        digest: { type: "string", description: "sha256-<base64> of the canonical rule table (preimage {version, fold, code, rules})." },
         rules: {
           type: "array",
           items: {
@@ -957,9 +958,9 @@ function listRules(args: Record<string, unknown>): Record<string, unknown> {
     }
     return row;
   });
-  // `fold` is the other preimage field: the identity of the text normalisation
-  // applied before a non-raw rule is matched. Preimage is {version, fold, rules}.
-  return { version: ruleset.version, fold: ruleset.fold, digest: ruleset.digest, rules };
+  // `fold` and `code` are the other preimage fields: the identity of the text normalisation applied before a
+  // non-raw rule is matched, and the hash of the scanning code. Preimage is {version, fold, code, rules}.
+  return { version: ruleset.version, fold: ruleset.fold, code: ruleset.code, digest: ruleset.digest, rules };
 }
 
 export function payloadTooLarge(args: unknown): boolean {

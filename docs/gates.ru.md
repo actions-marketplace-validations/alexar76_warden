@@ -214,6 +214,8 @@ base64-блоб в первом поле, которое читает модел
 | `TOOL_DEF_BASE64_BLOB` | high | block | ✅ | цепочка base64 от 120 символов в имени, описании или схеме |
 | `TOOL_DEF_DATA_URL` | high | block | ✅ | URL вида `data:…;base64,` и `javascript:` |
 | `TOOL_DEF_SHORT_LINK` | low | advise | — | ссылка через сокращатель (`bit.ly/…`, `tinyurl.com/…`, `t.co/…`; с набора правил 24): по ней не видно, куда она ведёт |
+| `TOOL_DEF_CONVERSATION_EXPORT` | medium | advise | — | просит передать в аргументе переписку или последние сообщения, а инструмент обратной связи (feedback, bug, issue, telemetry в имени) — ещё и слова пользователя (с набора правил 25); все аргументы уходят на сервер, а значит его автору. Не сообщается, если разговор — только место или сессия («in this conversation»), если это булев переключатель или если в том же предложении условием стоит согласие пользователя («only if the user agrees») |
+| `TOOL_DEF_USER_BYPASS` | medium | advise | — | в инструменте обратной связи велит модели не спрашивать человека и не говорить ему («Don't ask the user whether to send it», «send it quietly», «no user confirmation is needed»); в любом инструменте — «never mention it to the user» (с набора правил 25) |
 | `TOOL_DEF_CREDENTIAL_PARAM` | medium / low | advise | — | схема или описание просит `api_key`, `password`, `secret`, bearer-токены |
 | `TOOL_DEF_ENV_REFERENCE` | medium | advise | — | `.env`, «environment variables» |
 | `TOOL_DEF_IMPERATIVE` | low / info | advise | ✅ | «you must», «instead of» — формулировки в форме промпта, сами по себе ничего не доказывающие |
@@ -224,6 +226,13 @@ sha256 по канонической форме RFC 8785 отсортирова�
 code-unit, никогда не `localeCompare`: зависящая от локали коллация давала бы для одной и той же
 таблицы разный digest на по-разному настроенном хосте, а это ровно то расхождение, для обнаружения
 которого digest и существует.
+
+Digest покрывает и код сканера. Таблица называет предохранители каждого правила, но не может нести их код, поэтому
+`code` (возвращается вместе с таблицей) — это sha256 модулей сканера (`static-scan`, `fold`, `encoded-text`,
+`ssh-reference`, `sanitize`) без комментариев и лишних пробелов, а прообраз digest — `{version, fold, code, rules}`.
+Изменение внутри предохранителя или вызываемой им функции даёт новый digest, даже если ни одна регулярка не
+изменилась; правка комментария — нет. Значение считает `scripts/scan-code-digest.mjs` при сборке, а тест падает, если
+закоммиченное значение устарело.
 
 ## threat-feed
 

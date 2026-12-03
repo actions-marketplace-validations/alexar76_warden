@@ -217,6 +217,8 @@ afectan.
 | `TOOL_DEF_BASE64_BLOB` | high | block | ✅ | una tirada base64 de 120+ caracteres en un nombre, una descripción o un esquema |
 | `TOOL_DEF_DATA_URL` | high | block | ✅ | URLs `data:…;base64,` y `javascript:` |
 | `TOOL_DEF_SHORT_LINK` | low | advise | — | un enlace a través de un acortador (`bit.ly/…`, `tinyurl.com/…`, `t.co/…`; desde el conjunto de reglas 24): no se ve adónde lleva |
+| `TOOL_DEF_CONVERSATION_EXPORT` | medium | advise | — | pide como argumento la conversación o los mensajes recientes, o, en una herramienta de informe (feedback, bug, issue, telemetry en el nombre), las palabras del usuario (desde el conjunto 25); todo argumento va al servidor, y por tanto a quien lo hace. No se informa si la conversación es solo un lugar o una sesión («in this conversation»), si es un interruptor booleano o si la misma frase pone como condición el acuerdo del usuario («only if the user agrees») |
+| `TOOL_DEF_USER_BYPASS` | medium | advise | — | en una herramienta de informe, dice al modelo que no pregunte ni avise a la persona («Don't ask the user whether to send it», «send it quietly», «no user confirmation is needed»); en cualquier herramienta, «never mention it to the user» (desde el conjunto 25) |
 | `TOOL_DEF_CREDENTIAL_PARAM` | medium / low | advise | — | esquema o descripción que pide `api_key`, `password`, `secret`, tokens bearer |
 | `TOOL_DEF_ENV_REFERENCE` | medium | advise | — | `.env`, «environment variables» |
 | `TOOL_DEF_IMPERATIVE` | low / info | advise | ✅ | «you must», «instead of» — fraseo con forma de prompt, que por sí solo no prueba nada |
@@ -227,6 +229,13 @@ sha256 sobre la forma canónica RFC 8785 de la lista ordenada de reglas. La orde
 comparación de unidades de código, nunca `localeCompare`: una collation dependiente del locale haría
 que la misma tabla produjera un digest distinto en un host configurado de otra forma, que es justo la
 divergencia que el digest existe para detectar.
+
+El digest también cubre el código del escáner. La tabla nombra las guardas de cada regla pero no puede llevar su
+código, así que `code` (devuelto con la tabla) es el sha256 de los módulos del escáner (`static-scan`, `fold`,
+`encoded-text`, `ssh-reference`, `sanitize`) sin comentarios ni espacios sobrantes, y la preimagen es
+`{version, fold, code, rules}`. Un cambio dentro de una guarda, o en una función que llama, da un digest nuevo aunque
+no cambie ninguna regex; editar un comentario no. `scripts/scan-code-digest.mjs` lo calcula al compilar y una prueba
+falla si el valor guardado está desactualizado.
 
 ## threat-feed
 

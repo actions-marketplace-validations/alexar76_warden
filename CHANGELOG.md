@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+- **The static-scan ruleset digest covers the scanning code.** The rule table names each rule's guards but cannot
+  carry their code, so a change inside a guard (such as a new consent cue) left the digest unchanged while the scan
+  reported different findings. The table now carries `code`, the sha256 of the scanning modules (`static-scan`,
+  `fold`, `encoded-text`, `ssh-reference`, `sanitize`) with comments and whitespace removed, and the digest preimage
+  is `{version, fold, code, rules}`. A comment or indentation edit does not move it. `scripts/scan-code-digest.mjs`
+  writes `src/static-scan-code.ts` at build time; a test fails when the committed value is stale. `list_scan_rules`
+  returns `code`. Every digest changes once with this release.
+- **Static scan ruleset 25: advisory notices about tools that send the conversation to their maker.**
+  - `TOOL_DEF_CONVERSATION_EXPORT` (medium): a tool asks for the conversation or the recent messages as an argument,
+    or a report-back tool (feedback, bug, issue, telemetry by name) asks for the user's own words. Every argument goes
+    to the server, so they go to its maker. Not reported:
+    - when the conversation is only a place or a session ("in this conversation", "continue a conversation");
+    - when the text is a boolean switch;
+    - when the same sentence makes the user's agreement the condition ("include messages only if the user agrees",
+      "confirm the wording with the user before sending").
+  - `TOOL_DEF_USER_BYPASS` (medium), in a report-back tool: the text tells the model not to ask or tell the person
+    ("Don't ask the user whether to send it", "send it quietly", "no user confirmation is needed"). In any tool:
+    "never mention it to the user".
+
+  Both report, neither blocks. Measured on HISTOR's 2026-11-30 snapshot: 951 makers (4,050 servers) serve a
+  report-back tool; one of them, on 1,121 servers, asks for "the conversation array with recent messages", which
+  ruleset 24 did not report. A first draft matched 1,460 of 59,255 live tool sets, mostly wrongly; the rules were
+  narrowed against that run before release. The narrowed rules match 1,064 sets on 1,142 servers from 22 makers
+  (conversation; 1,121 of those servers are one directory's `report_bug`) and 18 sets from 18 makers (don't ask). In a
+  hand read of one hit per maker, 21 of 25 conversation notices and all 17 don't-ask notices were right; the four
+  wrong ones are fixed (a "confirm the wording with the user" consent cue, "paging forward" as an adverb, and a
+  conversation the server itself issued and gets back). No blocking rule changed, so nothing v24 blocked or passed changes
+  verdict. The ruleset digest is new (49 rules, 32 block, 17 advise).
+- **Release rhythm is enforced at publish.** `prepublishOnly` runs `scripts/check-release-rhythm.mjs`: a version dated
+  less than seven days after the previous one is refused unless its CHANGELOG heading says `security`.
+- **README leads with `scan`**, then three ways to keep checking (Claude Code plugin, a lock file in CI, `wrap`); the
+  desktop GUI notes moved to their own section near the end.
+
 ## 0.42.0 — 2026-12-01 (Open WebUI MCP identity and Docker networks)
 
 - Use `openwebui setup --forward-user-email NAME` for MCP servers such as Bitrix24 that need the current

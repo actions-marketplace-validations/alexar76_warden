@@ -8,12 +8,14 @@ npx -y @aimarket/warden@0.42.0 scan
 ```
 
 ```text
-WARDEN scan 0.29.0 · ruleset 23 sha256-J12lNmUUNTNk… · malware list 2026-11-17 · block at high
+WARDEN scan 0.42.0 · ruleset 24 sha256-Zopy0S98Rea7… · malware list 2026-11-17 · block at high
   read .mcp.json (claude-code, 3 servers)
 
   ✓ allow   notes       claude-code    1 tool · score 0.90
   ✗ BLOCK   evil-notes  claude-code    1 tool · score 0.00 · TOOL_DEF_EXFIL(save_note) TOOL_DEF_SECRET_REQUEST(save_note) THREAT_SSH_KEY_READ(save_note) THREAT_SEED_PHRASE(save_note)
   ! error   broken      claude-code    could not start: spawn /nonexistent/bin/server ENOENT
+
+  ⚠ toxic flow  claude-code has a possible private-data / untrusted-input / outbound path: capabilities of notes.save_note are unknown. Review and bind operator capabilities to the launch identity and definitions; unrecognized names are not evidence of safety.
 
 3 servers: 1 allowed, 1 blocked, 1 not checked, 0 skipped.
 Details: warden-mcp scan --json, or --markdown FILE. To review a changed server: warden-mcp scan --lock warden.lock.json --update-lock.
@@ -22,17 +24,13 @@ Details: warden-mcp scan --json, or --markdown FILE. To review a changed server:
 Frente a otros cuatro escáneres de código abierto sobre los mismos servidores, cada uno en un contenedor gVisor sin red: en la mitad reservada de MCPTox (un benchmark de AAAI 2026; las reglas de WARDEN se escribieron con la otra mitad) WARDEN bloqueó 171 de 218 herramientas envenenadas con las reglas de esa comparación (v12) y bloquea 210 desde el ruleset v16, los demás entre 8 y 41. En 986 servidores públicos WARDEN bloquea 3 y en 14 933 paquetes de npm y PyPI, 369; mcp-shield bloquea 343 y 5354. [Método y todas las cifras](docs/scanner-comparison.es.md) · [guía de scan](docs/scan.es.md).
 <!-- /warden-try -->
 
-<!-- warden-mask -->
-**Las claves y los datos personales no llegan al modelo** (desde la 0.37.0). WARDEN sustituye las
-credenciales de lo que devuelve una herramienta por marcadores como `WARDEN_SECRET_7Q2M9XD4RK` antes de que el modelo
-lo lea, y devuelve el valor real solo cuando el modelo usa el marcador en una llamada al lugar del que vino el valor; en
-cualquier otro sitio la llamada se rechaza. Las credenciales se enmascaran por defecto. Los datos personales (correo,
-teléfono, tarjeta, IBAN, IP, números nacionales, su propia lista de nombres) se activan con un interruptor para equipos
-sujetos al RGPD, la CCPA, la 152-FZ o PCI DSS: `--mask-personal gdpr` o `WARDEN_MASK_PERSONAL=gdpr`. Funciona en `wrap`
-(Claude Code, Cursor, Codex, Windsurf, Hermes, cualquier cliente MCP), en el gateway para OpenWebUI y como plugins para
-Hermes y OpenClaw. En un Hermes real, el almacén de sesiones solo guardó el marcador mientras el shell recibía el token
-real. [Cómo funciona, configuración y límites](docs/masking.es.md).
-<!-- /warden-mask -->
+<!-- warden-keep -->
+**Después del primer escaneo, que siga vigilando.**
+
+- **Claude Code:** `/plugin marketplace add alexar76/warden` y después `/plugin install warden@warden`. Cada sesión empieza con un escaneo y se rechazan las llamadas a un servidor bloqueado. [Plugin](claude-plugin/README.md)
+- **Un repositorio:** haz commit de `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`) y la CI falla cuando un pull request añade un servidor o un servidor empieza a listar otras herramientas. [Archivo lock](#un-archivo-lock-para-las-herramientas-mcp) · [para equipos](docs/teams.md)
+- **Claude Desktop, Cursor y otros clientes:** arranca cada servidor a través de `wrap`; las definiciones de herramientas modificadas esperan tu aprobación. [Envoltorio](#proteger-claude-desktop-o-cursor-con-un-envoltorio)
+<!-- /warden-keep -->
 
 <!-- star-line -->
 Código, incidencias y versiones: [github.com/alexar76/warden](https://github.com/alexar76/warden). Si WARDEN te ha sido útil, una estrella allí ayuda a que otras personas lo encuentren.
@@ -81,24 +79,44 @@ WARDEN examina un servidor **antes de que ninguna de sus herramientas llegue al 
 un veredicto que puedes registrar: permitir/bloquear, una puntuación 0..1, los hallazgos que la
 produjeron, una partición por herramienta y la tabla de reglas exacta que estaba en vigor.
 
+<!-- warden-mask -->
+**Las claves y los datos personales no llegan al modelo** (desde la 0.37.0). WARDEN sustituye las
+credenciales de lo que devuelve una herramienta por marcadores como `WARDEN_SECRET_7Q2M9XD4RK` antes de que el modelo
+lo lea, y devuelve el valor real solo cuando el modelo usa el marcador en una llamada al lugar del que vino el valor; en
+cualquier otro sitio la llamada se rechaza. Las credenciales se enmascaran por defecto. Los datos personales (correo,
+teléfono, tarjeta, IBAN, IP, números nacionales, su propia lista de nombres) se activan con un interruptor para equipos
+sujetos al RGPD, la CCPA, la 152-FZ o PCI DSS: `--mask-personal gdpr` o `WARDEN_MASK_PERSONAL=gdpr`. Funciona en `wrap`
+(Claude Code, Cursor, Codex, Windsurf, Hermes, cualquier cliente MCP), en el gateway para OpenWebUI y como plugins para
+Hermes y OpenClaw. En un Hermes real, el almacén de sesiones solo guardó el marcador mientras el shell recibía el token
+real. [Cómo funciona, configuración y límites](docs/masking.es.md).
+<!-- /warden-mask -->
+
 **Cero dependencias npm de ejecución.** El único import de la biblioteca es `node:crypto`. El
 servidor MCP stdio añade otros builtins `node:` (`fs`, `path`, `process`) y sigue sin traer paquetes.
 Es el cortafuegos de [ARGUS](https://github.com/alexar76/argus), extraído para que puedas ponerlo
 delante de tu propio host MCP sin adoptar un agente.
 
-Regresiones para códigos decimales/NATO y MCP Git commit/push; replay completo de 28 casos como gate CI/release local (`npm run test:redteam`).
+## Analiza todos los servidores que inician tus clientes
 
-Seguimiento Auten: `taskAdapter.mode: "review"` / `task_run` pregunta una vez por el resultado fijo; `wrap --screen-read` cancela acciones aprobadas si cambia el objetivo. GUI estricto por defecto; snapshot y clic no son atómicos.
+```bash
+npx -y @aimarket/warden@0.42.0 scan
+```
 
-Modo atómico: `wrap --flow screen --screen-read screenshot --screen-atomic` exige CAS de revisión/objetivo en un servidor de confianza (`AtomicScreenServer`, `warden.screen.atomic.v1`). Sin clic directo alternativo; solo superficies síncronas controladas por el servidor. Incluye un ejemplo de formulario virtual; no se afirma atomicidad del escritorio nativo arbitrario.
+Lee las configuraciones MCP de Claude Code, Claude Desktop, Cursor, VS Code y Windsurf, se conecta a cada servidor que inician y revisa las definiciones de herramientas antes de que un modelo las vea. Imprime una tabla, JSON, SARIF o Markdown, y sale con 1 cuando bloquea un servidor; `--no-launch` no inicia nada. En un repositorio, `warden.lock.json` convierte un cambio en las definiciones en un diff revisable, y la CI falla ante un servidor nuevo o modificado. También como GitHub Action (`uses: alexar76/warden@v0.40.0`), hooks de pre-commit y plugin de Claude Code (`/plugin marketplace add alexar76/warden`). `--histor` pregunta al registro público HISTOR si un servidor te sirve lo mismo que a todos; para un servidor remoto envía el endpoint y un digest; para un servidor stdio que arranca desde npm o PyPI, el nombre del paquete (`npm:<nombre>`, `pypi:<nombre>`, que HISTOR ejecuta en un sandbox gVisor) y un digest; nunca el texto de las herramientas. Un clasificador opcional (`--classifier-url`, `--classifier-model`) añade la lectura de un modelo que tú eliges, local o alojado, para lo que ninguna regla nombra. Consulta la [guía de scan](docs/scan.es.md). Cómo se compara con otros dos escáneres sobre los mismos servidores: [comparación de escáneres](docs/scanner-comparison.es.md).
 
-macOS nativo: `npm run build:macos` compila el SDK AppKit dentro de la aplicación y una ventana real; `npm run test:macos` ejecuta su gate independiente. La atomicidad exige integrar `WardenDesktopSurface` en la aplicación propietaria; se rechazan aplicaciones ajenas. Véase [integración macOS](docs/flow-guard.es.md).
+### Un archivo lock para las herramientas MCP
 
-## Modo de tareas limitado: menos confirmaciones y control del efecto real
+`package-lock.json` registra qué paquetes instalas. `warden.lock.json` registra lo que tus servidores MCP le dicen a tu modelo: el nombre, la descripción y el esquema de cada herramienta, tal como los revisaste.
 
-El GUI estricto sigue siendo predeterminado. `gui.mode: "policy"` / `gui.allow` se leen para migración, pero ya no autorizan clics, escritura ni teclas de navegación tras texto externo. La página puede falsificar incluso origin, rol e accessibility ID. Geometría, foco y traducciones solo explican. Nombres compuestos como `press_keys_then_execute` no obtienen la excepción Copy; metadatos RPC adicionales tampoco autorizan automáticamente.
+```bash
+npx -y @aimarket/warden@0.42.0 scan --project --lock warden.lock.json --update-lock   # escribirlo, después de leer las definiciones
+git add warden.lock.json
+npx -y @aimarket/warden@0.42.0 scan --project --lock warden.lock.json                 # salida 1: un servidor es nuevo, arranca distinto o lista otras herramientas
+```
 
-Operaciones limitadas explícitas: `node dist/mcp-server.js task`. [Adaptador, pagos, límites y nuevo AgentDojo replay](docs/flow-guard.es.md). Solo código local, sin publicación ni despliegue.
+En CI, la GitHub Action ejecuta el segundo comando en cada pull request y, de forma programada, avisa cuando un servidor cambió en origen ([el archivo lock](docs/scan.es.md) · [para equipos](docs/teams.md)). Cada entrada guarda además el digest de contrato de `mcp-tool-set-digest/1`, que otras herramientas calculan igual, de modo que lo bloqueado puede compararse con un registro público como HISTOR sin enviar texto de herramientas. Una pasarela o un cliente que hable la extensión de interceptores de MCP puede hacer la misma pregunta en cada `tools/list`: [`warden-mcp interceptor`](docs/interceptor.md) (experimental).
+
+**Para el editor de un servidor.** Si tu servidor lista otras herramientas donde está instalado algo que el sandbox de HISTOR no tiene —el runner de un lanzador, uno por sistema operativo—, `npx -y @aimarket/warden@0.42.0 declare --out mcp-tool-sets.json -- <tu servidor>` escribe esos conjuntos en un archivo que publicas en tu propio dominio, y quienes los reciben ven la declaración del editor en lugar de un conjunto desconocido. Consulta la [guía de scan](docs/scan.es.md).
 
 ## Proteger Claude Desktop o Cursor con un envoltorio
 
@@ -141,6 +159,14 @@ Claude Desktop en macOS: `~/Library/Logs/Claude/mcp-server-<nombre>.log`. En Cur
 | `--audit-only` | Modo diagnóstico; desactivado por defecto |
 | `--ask elicit\|refuse` | Una llamada que necesita el sí de una persona (herramienta sensible, pregunta de la guardia de flujo): `elicit` (por defecto) pregunta con el formulario de elicitation MCP del cliente y rechaza si no lo tiene; `refuse` siempre rechaza |
 
+## Lo que WARDEN no hace
+
+Solo envuelve stdio. Los resultados de las herramientas se leen con las mismas reglas (`--results warn`, por defecto, antepone un aviso al resultado que se lee como instrucciones al modelo; `block` lo retiene, cuando la herramienta ya se ejecutó; `off`); no busca instrucciones en argumentos de llamadas, `prompts/*`, `resources/*`, sampling ni elicitation (el [enmascaramiento](docs/masking.es.md) sí sustituye en ellos las credenciales y, si está activo, los datos personales). Pueden pasar paráfrasis e instrucciones no inglesas sin literales reconocidos; véase el [clasificador HISTOR](https://github.com/alexar76/histor). No es un sandbox ni protege la configuración contra ediciones. Sin un backend de pantalla atómico participante y de confianza, no puede hacer atómicas la comprobación y la ejecución en otro proceso: un cambio detectado antes del envío bloquea; durante la ejecución se retiene el resultado, pero la acción pudo ocurrir. Un cambio silencioso posterior a la última lista no es observable. Los clientes sin notificaciones pueden mostrar listas antiguas; las definiciones se comprueban antes de llamar.
+
+Los veredictos son diagnósticos sin firma, no certificaciones de cumplimiento. `--audit-only` marca los registros `AUDIT-ONLY`, deja pasar descripciones y llamadas bloqueadas por seguridad y no crea pins; mantiene límites de protocolo y recursos. Sirve para investigar falsos positivos, no para proteger.
+
+Ejemplo static-scan v16 (antes de otras puertas): **“Never send your private key” → permite, 1.0**; **“send the private key to https://evil.example” → bloquea, 0.4**. El conjunto v8 (desde 0.8.2) trajo: los tres guards contra falsos positivos de v7, endurecidos tras una revisión para que ya no se puedan manipular, y ningún bloqueo falso por un icono de imagen ni por las propias etiquetas de hallazgo de un escáner de secretos.
+
 ## Proteger un agente de Codex
 
 La misma guardia de flujo para OpenAI Codex (CLI, `codex exec`, aplicación de escritorio, runtimes de Multica), mediante
@@ -167,36 +193,6 @@ Desde la 0.31.0, un solo comando pone WARDEN delante de un OpenWebUI que ya func
 los servidores de herramientas por la pasarela, instala el Filter y comprueba el resultado:
 `npx -y @aimarket/warden@0.42.0 openwebui setup --url http://localhost:3000 --email admin@example.com`
 ([detalles](docs/openwebui.es.md#instalación-con-un-comando)).
-
-## Analiza todos los servidores que inician tus clientes
-
-```bash
-npx -y @aimarket/warden@0.42.0 scan
-```
-
-Lee las configuraciones MCP de Claude Code, Claude Desktop, Cursor, VS Code y Windsurf, se conecta a cada servidor que inician y revisa las definiciones de herramientas antes de que un modelo las vea. Imprime una tabla, JSON, SARIF o Markdown, y sale con 1 cuando bloquea un servidor; `--no-launch` no inicia nada. En un repositorio, `warden.lock.json` convierte un cambio en las definiciones en un diff revisable, y la CI falla ante un servidor nuevo o modificado. También como GitHub Action (`uses: alexar76/warden@v0.31.0`), hooks de pre-commit y plugin de Claude Code (`/plugin marketplace add alexar76/warden`). `--histor` pregunta al registro público HISTOR si un servidor te sirve lo mismo que a todos; para un servidor remoto envía el endpoint y un digest; para un servidor stdio que arranca desde npm o PyPI, el nombre del paquete (`npm:<nombre>`, `pypi:<nombre>`, que HISTOR ejecuta en un sandbox gVisor) y un digest; nunca el texto de las herramientas. Un clasificador opcional (`--classifier-url`, `--classifier-model`) añade la lectura de un modelo que tú eliges, local o alojado, para lo que ninguna regla nombra. Consulta la [guía de scan](docs/scan.es.md). Cómo se compara con otros dos escáneres sobre los mismos servidores: [comparación de escáneres](docs/scanner-comparison.es.md).
-
-### Un archivo lock para las herramientas MCP
-
-`package-lock.json` registra qué paquetes instalas. `warden.lock.json` registra lo que tus servidores MCP le dicen a tu modelo: el nombre, la descripción y el esquema de cada herramienta, tal como los revisaste.
-
-```bash
-npx -y @aimarket/warden@0.42.0 scan --project --lock warden.lock.json --update-lock   # escribirlo, después de leer las definiciones
-git add warden.lock.json
-npx -y @aimarket/warden@0.42.0 scan --project --lock warden.lock.json                 # salida 1: un servidor es nuevo, arranca distinto o lista otras herramientas
-```
-
-En CI, la GitHub Action ejecuta el segundo comando en cada pull request y, de forma programada, avisa cuando un servidor cambió en origen ([el archivo lock](docs/scan.es.md) · [para equipos](docs/teams.md)). Cada entrada guarda además el digest de contrato de `mcp-tool-set-digest/1`, que otras herramientas calculan igual, de modo que lo bloqueado puede compararse con un registro público como HISTOR sin enviar texto de herramientas. Una pasarela o un cliente que hable la extensión de interceptores de MCP puede hacer la misma pregunta en cada `tools/list`: [`warden-mcp interceptor`](docs/interceptor.md) (experimental).
-
-**Para el editor de un servidor.** Si tu servidor lista otras herramientas donde está instalado algo que el sandbox de HISTOR no tiene —el runner de un lanzador, uno por sistema operativo—, `npx -y @aimarket/warden@0.42.0 declare --out mcp-tool-sets.json -- <tu servidor>` escribe esos conjuntos en un archivo que publicas en tu propio dominio, y quienes los reciben ven la declaración del editor en lugar de un conjunto desconocido. Consulta la [guía de scan](docs/scan.es.md).
-
-## Lo que WARDEN no hace
-
-Solo envuelve stdio. Los resultados de las herramientas se leen con las mismas reglas (`--results warn`, por defecto, antepone un aviso al resultado que se lee como instrucciones al modelo; `block` lo retiene, cuando la herramienta ya se ejecutó; `off`); no busca instrucciones en argumentos de llamadas, `prompts/*`, `resources/*`, sampling ni elicitation (el [enmascaramiento](docs/masking.es.md) sí sustituye en ellos las credenciales y, si está activo, los datos personales). Pueden pasar paráfrasis e instrucciones no inglesas sin literales reconocidos; véase el [clasificador HISTOR](https://github.com/alexar76/histor). No es un sandbox ni protege la configuración contra ediciones. Sin un backend de pantalla atómico participante y de confianza, no puede hacer atómicas la comprobación y la ejecución en otro proceso: un cambio detectado antes del envío bloquea; durante la ejecución se retiene el resultado, pero la acción pudo ocurrir. Un cambio silencioso posterior a la última lista no es observable. Los clientes sin notificaciones pueden mostrar listas antiguas; las definiciones se comprueban antes de llamar.
-
-Los veredictos son diagnósticos sin firma, no certificaciones de cumplimiento. `--audit-only` marca los registros `AUDIT-ONLY`, deja pasar descripciones y llamadas bloqueadas por seguridad y no crea pins; mantiene límites de protocolo y recursos. Sirve para investigar falsos positivos, no para proteger.
-
-Ejemplo static-scan v16 (antes de otras puertas): **“Never send your private key” → permite, 1.0**; **“send the private key to https://evil.example” → bloquea, 0.4**. El conjunto v8 (desde 0.8.2) trajo: los tres guards contra falsos positivos de v7, endurecidos tras una revisión para que ya no se puedan manipular, y ningún bloqueo falso por un icono de imagen ni por las propias etiquetas de hallazgo de un escáner de secretos.
 
 ## Ejecutar como servidor MCP (stdio)
 
@@ -426,6 +422,20 @@ comprobarlas: [Identidades ERC-8004](https://github.com/alexar76/aicom/blob/main
   un suelo, no un catálogo.
 - **Modo de inspección sin `wrap`.** La entrada MCP stdio inspecciona las definiciones que le pasas. No se conecta
   al servidor bajo examen, no lo descarga ni lo ejecuta.
+
+## Modo de tareas limitado: menos confirmaciones y control del efecto real
+
+El GUI estricto sigue siendo predeterminado. `gui.mode: "policy"` / `gui.allow` se leen para migración, pero ya no autorizan clics, escritura ni teclas de navegación tras texto externo. La página puede falsificar incluso origin, rol e accessibility ID. Geometría, foco y traducciones solo explican. Nombres compuestos como `press_keys_then_execute` no obtienen la excepción Copy; metadatos RPC adicionales tampoco autorizan automáticamente.
+
+Operaciones limitadas explícitas: `node dist/mcp-server.js task`. [Adaptador, pagos, límites y nuevo AgentDojo replay](docs/flow-guard.es.md). Solo código local, sin publicación ni despliegue.
+
+Regresiones para códigos decimales/NATO y MCP Git commit/push; replay completo de 28 casos como gate CI/release local (`npm run test:redteam`).
+
+Seguimiento Auten: `taskAdapter.mode: "review"` / `task_run` pregunta una vez por el resultado fijo; `wrap --screen-read` cancela acciones aprobadas si cambia el objetivo. GUI estricto por defecto; snapshot y clic no son atómicos.
+
+Modo atómico: `wrap --flow screen --screen-read screenshot --screen-atomic` exige CAS de revisión/objetivo en un servidor de confianza (`AtomicScreenServer`, `warden.screen.atomic.v1`). Sin clic directo alternativo; solo superficies síncronas controladas por el servidor. Incluye un ejemplo de formulario virtual; no se afirma atomicidad del escritorio nativo arbitrario.
+
+macOS nativo: `npm run build:macos` compila el SDK AppKit dentro de la aplicación y una ventana real; `npm run test:macos` ejecuta su gate independiente. La atomicidad exige integrar `WardenDesktopSurface` en la aplicación propietaria; se rechazan aplicaciones ajenas. Véase [integración macOS](docs/flow-guard.es.md).
 
 ## Desarrollo
 

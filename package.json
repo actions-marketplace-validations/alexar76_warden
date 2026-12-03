@@ -115,20 +115,21 @@
   "sideEffects": false,
   "scripts": {
     "mcp": "node dist/mcp-server.js",
-    "build": "tsc -p tsconfig.json && node scripts/sync-flow-guard.mjs && node scripts/pack-malware-list.mjs && node scripts/build-canari.mjs",
+    "build": "node scripts/scan-code-digest.mjs && tsc -p tsconfig.json && node scripts/sync-flow-guard.mjs && node scripts/pack-malware-list.mjs && node scripts/build-canari.mjs",
     "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:redteam": "node scripts/redteam/flow-redteam.mjs --check",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run build && npm test && npm run test:redteam && npm run check:ruleset && npm run check:quality && node scripts/check-doc-versions.mjs --release",
+    "prepublishOnly": "npm run build && npm test && npm run test:redteam && npm run check:ruleset && npm run check:quality && node scripts/check-doc-versions.mjs --release && node scripts/check-release-rhythm.mjs",
     "check:quality": "node scripts/check-quality-gate.mjs",
     "check:ruleset": "node scripts/check-published-ruleset.mjs",
     "bench:wrap": "npm run build && node scripts/benchmark-wrap.mjs",
     "build:macos": "node scripts/build-macos.mjs",
     "test:macos": "node scripts/build-macos.mjs && node scripts/build-macos.mjs --tests && npm run build && vitest run --config vitest.macos.config.ts",
-    "check:versions": "node scripts/check-doc-versions.mjs"
+    "check:versions": "node scripts/check-doc-versions.mjs",
+    "check:rhythm": "node scripts/check-release-rhythm.mjs"
   },
   "keywords": [
     "mcp",

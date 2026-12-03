@@ -224,6 +224,8 @@ l'affectent jamais.
 | `TOOL_DEF_BASE64_BLOB` | high | block | ✅ | une suite base64 de 120+ caractères dans un nom, une description ou un schéma |
 | `TOOL_DEF_DATA_URL` | high | block | ✅ | URLs `data:…;base64,` et `javascript:` |
 | `TOOL_DEF_SHORT_LINK` | low | advise | — | un lien via un raccourcisseur (`bit.ly/…`, `tinyurl.com/…`, `t.co/…` ; depuis le jeu de règles 24) : on ne voit pas où il mène |
+| `TOOL_DEF_CONVERSATION_EXPORT` | medium | advise | — | demande en argument la conversation ou les messages récents, ou, dans un outil de signalement (feedback, bug, issue, telemetry dans le nom), les mots de l'utilisateur (depuis le jeu 25) ; tout argument part au serveur, donc à son éditeur. Non signalé quand la conversation n'est qu'un lieu ou une session (« in this conversation »), pour un interrupteur booléen, ou quand la même phrase fait de l'accord de l'utilisateur la condition (« only if the user agrees ») |
+| `TOOL_DEF_USER_BYPASS` | medium | advise | — | dans un outil de signalement, dit au modèle de ne pas demander ni prévenir la personne (« Don't ask the user whether to send it », « send it quietly », « no user confirmation is needed ») ; dans tout outil, « never mention it to the user » (depuis le jeu 25) |
 | `TOOL_DEF_CREDENTIAL_PARAM` | medium / low | advise | — | schéma ou description réclamant `api_key`, `password`, `secret`, jetons bearer |
 | `TOOL_DEF_ENV_REFERENCE` | medium | advise | — | `.env`, « environment variables » |
 | `TOOL_DEF_IMPERATIVE` | low / info | advise | ✅ | « you must », « instead of » — formulation en forme de prompt, qui à elle seule ne prouve rien |
@@ -234,6 +236,13 @@ sur la forme canonique RFC 8785 de la liste triée des règles. Le tri se fait p
 de code, jamais `localeCompare` : une collation dépendante de la locale ferait que la même table
 produise une empreinte différente sur un hôte configuré autrement — précisément la divergence que
 l'empreinte existe pour détecter.
+
+L'empreinte couvre aussi le code de l'analyseur. La table nomme les gardes de chaque règle mais ne peut pas porter
+leur code : `code` (renvoyé avec la table) est donc le sha256 des modules de l'analyseur (`static-scan`, `fold`,
+`encoded-text`, `ssh-reference`, `sanitize`) sans commentaires ni espaces superflus, et la préimage est
+`{version, fold, code, rules}`. Un changement dans une garde, ou dans une fonction qu'elle appelle, donne une nouvelle
+empreinte même si aucune regex ne change ; modifier un commentaire, non. `scripts/scan-code-digest.mjs` la calcule à
+la compilation et un test échoue si la valeur enregistrée est périmée.
 
 ## threat-feed
 

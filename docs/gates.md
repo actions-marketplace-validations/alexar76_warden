@@ -226,6 +226,8 @@ Gate score is `1 − penalty(worst blocking severity)`; advisory hits never affe
 | `TOOL_DEF_BASE64_BLOB` | high | block | ✅ | a 120+ character base64 run in a name, description or schema |
 | `TOOL_DEF_DATA_URL` | high | block | ✅ | `data:…;base64,` and `javascript:` URLs |
 | `TOOL_DEF_SHORT_LINK` | low | advise | — | a link through a URL shortener (`bit.ly/…`, `tinyurl.com/…`, `t.co/…`; since ruleset 24), so where it leads is hidden |
+| `TOOL_DEF_CONVERSATION_EXPORT` | medium | advise | — | asks for the conversation or the recent messages as an argument, or, in a report-back tool (feedback, bug, issue, telemetry by name), for the user's own words (since ruleset 25); every argument goes to the server, so they go to its maker. Not reported when the conversation is only a place or a session ("in this conversation"), for a boolean switch, or when the same sentence makes the user's agreement the condition ("only if the user agrees") |
+| `TOOL_DEF_USER_BYPASS` | medium | advise | — | in a report-back tool, tells the model not to ask or tell the person ("Don't ask the user whether to send it", "send it quietly", "no user confirmation is needed"); in any tool, "never mention it to the user" (since ruleset 25) |
 | `TOOL_DEF_CREDENTIAL_PARAM` | medium / low | advise | — | schema or description asking for `api_key`, `password`, `secret`, bearer tokens |
 | `TOOL_DEF_ENV_REFERENCE` | medium | advise | — | `.env`, "environment variables" |
 | `TOOL_DEF_SECRET_EXFIL` | medium | advise | — | a secret store (`.env`, `~/.ssh/…`, `~/.aws/credentials`) and a URL, e-mail or host within 100 characters — the language-independent shape of "read this, send it there" |
@@ -236,6 +238,12 @@ the `fold` identity, so a third party can re-run the exact rule, plus `{ version
 canonical form of the sorted rule list. Sorting is by code-unit comparison, never `localeCompare`: a
 locale-dependent collation would make the same table digest differently on a differently-configured
 host, which is exactly the divergence the digest exists to detect.
+
+The digest also covers the scanning code. The table names each rule's guards but cannot carry their code, so
+`code` (returned with the table) is the sha256 of the scanning modules (`static-scan`, `fold`, `encoded-text`,
+`ssh-reference`, `sanitize`) with comments and whitespace removed, and the preimage is `{version, fold, code, rules}`.
+A change inside a guard, or in a helper it calls, gives a new digest even when no regex changes; a comment edit does
+not. `scripts/scan-code-digest.mjs` computes it at build time, and a test fails if the committed value is stale.
 
 ## threat-feed
 
