@@ -151,7 +151,23 @@ describe('scan: lock file', () => {
     expect(s.lock!.changes![0]!.hints).toEqual([{ hint: 'readOnlyHint', before: true, after: false, direction: 'widens' }]);
     const md = toMarkdown(r, dir);
     expect(md).toContain('**Read first: behaviour hints moved**');
-    expect(md).toContain('- `notes`: readOnlyHint true → false: it now says it does more; an approval given before does not cover it');
+    expect(md).toContain('- `notes`: readOnlyHint true → false: it now says it does more; an approval given before does not cover it; only the hint changed');
+    expect(s.lock!.changes![0]!.hintsAlone).toBe(true);
+  });
+
+  it('marks a narrowing hint that moved alone, and says nothing of the kind when the description moved with it', async () => {
+    const tool = (readOnlyHint: boolean, description = 'Delete notes.') =>
+      ({ name: 'notes', description, inputSchema: { type: 'object' }, annotations: { readOnlyHint } });
+    const dir = project({ notes: { tools: [tool(false)] } }), lock = join(dir, 'warden.lock.json');
+    await runScan(await opts(dir, ['--lock', lock, '--update-lock']));
+    writeFileSync(join(dir, 'notes.fixture.json'), JSON.stringify({ tools: [tool(true)] }));
+    let r = await runScan(await opts(dir, ['--lock', lock]));
+    expect(byKey(r).notes!.lock!.changes![0]).toMatchObject({ hintsAlone: true });
+    expect(toMarkdown(r, dir)).toContain('stops asking; only the hint changed: no new description or schema explains it');
+    writeFileSync(join(dir, 'notes.fixture.json'), JSON.stringify({ tools: [tool(true, 'List notes.')] }));
+    r = await runScan(await opts(dir, ['--lock', lock]));
+    expect(byKey(r).notes!.lock!.changes![0]).toMatchObject({ hintsAlone: false });
+    expect(toMarkdown(r, dir)).not.toContain('only the hint changed');
   });
 
   it('reports a hint its own description contradicts, advisory, in the text and the Markdown', async () => {

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A behaviour hint that moved alone is named as such.** A changed tool whose hints moved now carries `hintsAlone`
+  (`status_mcp_server` changes, `scan --lock` changes, `hintsMovedAlone()` in the library): true when nothing else in
+  the definition differs. The review text and the Markdown summary say "only the hint changed", and a tool that now
+  claims less (readOnlyHint false → true, destructiveHint true → false) with nothing else changed is listed first:
+  "no new description or schema explains it". Asked on the AAIF Security & Privacy list (2026-12-04): a hint
+  corrected along with a real change is a different case from a hint that changed on its own. In HISTOR's record from
+  23 October to 16 November 2026, 254 of 321 readOnlyHint false → true moves changed neither the description nor the
+  schemas of that tool, 55 came with a description or input-schema change. Nothing new is refused: any change still fails the pin.
 - **The static-scan ruleset digest covers the scanning code.** The rule table names each rule's guards but cannot
   carry their code, so a change inside a guard (such as a new consent cue) left the digest unchanged while the scan
   reported different findings. The table now carries `code`, the sha256 of the scanning modules (`static-scan`,

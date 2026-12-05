@@ -577,7 +577,7 @@ MCP_TOOLS.push(
             properties: {
               added: { type: "integer" }, removed: { type: "integer" }, changed: { type: "integer" },
               numbersOnly: { type: "integer", description: "Changed tools whose every change is digits, separators or whitespace. Still a change: a number can be a limit." },
-              changes: { type: "array", items: { type: "object" }, description: "Per tool: kind (added | removed | changed) and, for a changed tool, every changed value with its path, before, after and, for text, a word diff." },
+              changes: { type: "array", items: { type: "object" }, description: "Per tool: kind (added | removed | changed) and, for a changed tool, every changed value with its path, before, after and, for text, a word diff; `hints` lists behaviour hints whose effective value moved (direction widens or narrows), and `hintsAlone` is true when nothing else in that tool changed." },
             },
           }, { type: "null" }],
           description: "What changed since the stored approval, field by field; null when nothing is stored.",

@@ -47,7 +47,7 @@ export type { StaticScanRule, StaticScanRuleset } from "./static-scan.js";
 export type { ThreatFeedOptions } from "./threat-feed.js";
 export { silentLogger } from "./logger.js";
 export { displaySafe, DEFAULT_DISPLAY_MAX } from "./sanitize.js";
-export { describeHintMoves, diffToolDefinitions, formatDefinitionDiff, hintMoves, wordDiff } from "./review-diff.js";
+export { describeHintMoves, diffToolDefinitions, formatDefinitionDiff, hintMoves, hintsMovedAlone, wordDiff } from "./review-diff.js";
 export { hintContradictions, hintContradictionFindings } from "./hint-claims.js";
 export type { HintClaim, HintContradiction } from "./hint-claims.js";
 export type { DefinitionDiff, ToolChange, FieldChange, HintMove, WordOp } from "./review-diff.js";

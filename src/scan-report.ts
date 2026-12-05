@@ -261,7 +261,8 @@ export function toMarkdown(report: ScanReport, cwd: string): string {
     if (moved.length) {
       out.push(`**Read first: behaviour hints moved** (the server's word, not proof):`);
       out.push('');
-      for (const ch of moved.slice(0, 40)) out.push(`- ${mdCode(ch.tool, 80)}: ${describeHintMoves('', ch.hints!).slice(2)}`);
+      const first = (ch: typeof moved[number]) => (ch.hintsAlone && ch.hints!.some(m => m.direction === 'narrows') ? 0 : 1);
+      for (const ch of [...moved].sort((x, y) => first(x) - first(y)).slice(0, 40)) out.push(`- ${mdCode(ch.tool, 80)}: ${describeHintMoves('', ch.hints!, ch.hintsAlone).slice(2)}`);
       out.push('');
     }
     const diff: string[] = [];

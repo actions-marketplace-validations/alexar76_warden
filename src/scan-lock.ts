@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { pinToolsHash, serverIdentityHash } from './pinning.js';
-import { hintMoves, type HintMove } from './review-diff.js';
+import { hintMoves, hintsMovedAlone, type HintMove } from './review-diff.js';
 import { displaySafe } from './sanitize.js';
 import { signPin, validApprovalShape, type ApproverSigner } from './approver.js';
 import type { McpServerRef, PinStore, PinnedServer, RulesetRef, ToolDef } from './types.js';
@@ -107,7 +107,7 @@ export async function writeLock(path: string, lock: LockFile): Promise<void> {
   finally { await unlink(temp).catch(() => {}); }
 }
 
-export interface ToolChange { tool: string; kind: 'added' | 'removed' | 'changed'; before?: ToolDef; after?: ToolDef; hints?: HintMove[] }
+export interface ToolChange { tool: string; kind: 'added' | 'removed' | 'changed'; before?: ToolDef; after?: ToolDef; hints?: HintMove[]; hintsAlone?: boolean }
 
 /** What changed between the reviewed tools and the ones served now, tool by tool. */
 export function diffTools(before: readonly ToolDef[] | undefined, after: readonly ToolDef[]): ToolChange[] {
@@ -120,7 +120,7 @@ export function diffTools(before: readonly ToolDef[] | undefined, after: readonl
     else if (a && !b) changes.push({ tool: name, kind: 'removed', before: a });
     else if (a && b && pinToolsHash([a]) !== pinToolsHash([b])) {
       const hints = hintMoves(a, b);
-      changes.push({ tool: name, kind: 'changed', before: a, after: b, ...(hints.length ? { hints } : {}) });
+      changes.push({ tool: name, kind: 'changed', before: a, after: b, ...(hints.length ? { hints, hintsAlone: hintsMovedAlone(a, b) } : {}) });
     }
   }
   return changes;
