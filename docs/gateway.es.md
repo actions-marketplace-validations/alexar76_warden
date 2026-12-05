@@ -173,6 +173,30 @@ operador, con la estimación del guardián y un bloque `labels` para corregir y 
 etiqueta se trata como herramienta MCP desconocida: su resultado es texto ajeno, y cuenta como envío cuando su nombre o
 sus argumentos lo indican.
 
+## LiteLLM y Portkey
+
+Dos plataformas llaman ellas mismas al servicio de decisiones mediante sus guardrails (la comprobación que la
+plataforma ejecuta antes de actuar):
+
+- **LiteLLM AI Gateway** — `integrations/litellm/warden_guardrail.py`, un guardrail propio en modo `pre_mcp_call`.
+  Antes de cada llamada a una herramienta MCP, LiteLLM le pasa la herramienta, los argumentos y el servidor; pregunta
+  a `/v1/pre` y bloquea todo lo que no sea `allow`. Si la pasarela no responde, la llamada se rechaza
+  (`fail_open: true` la deja pasar y lo registra).
+- **Portkey** — un guardrail de tipo Webhook sobre la salida, URL `/v1/portkey`, cabecera
+  `Authorization: Bearer <token>`, acción deny. En `afterRequestHook` la pasarela lee las llamadas a herramientas que
+  propone el modelo (forma Chat Completions o Responses) y responde `verdict: false` cuando el guardián de flujos
+  rechaza alguna.
+
+Ninguna de las dos plataformas muestra a WARDEN el resultado de una herramienta, así que la pasarela no sabe qué ha
+leído la conversación: cada llamada se juzga con criterio estricto, como hecha después de leer texto ajeno. Las
+lecturas pasan; una llamada que envía datos fuera o actúa en nombre del usuario se rechaza salvo que la política de
+destinos confirme su destino. Sin un chat al que vincular una aprobación, la llamada sobre la que el guardián de
+flujos preguntaría se rechaza con su motivo. Para aprobaciones y estado por chat, ponga los servidores MCP detrás del
+proxy propio de la pasarela, `/mcp/<nombre>`. Portkey deja pasar la respuesta siempre que la comprobación no se
+ejecuta —el webhook no responde a tiempo o la configuración del guardrail no se puede ejecutar; ambos casos se vieron
+en una ejecución en gVisor el 2026-12-05—, así que ejecute la pasarela junto a él y vigile su estado. Configuración y lo comprobado: `integrations/litellm/README.md`,
+`integrations/portkey/README.md`.
+
 ## Despliegue
 
 - Mantenga la pasarela y los servidores de herramientas en una red privada. Los servidores de herramientas deben ser

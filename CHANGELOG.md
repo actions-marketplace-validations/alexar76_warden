@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`warden scan --histor-contribute`: an opt-in count that makes split views visible.** With the flag, the HISTOR
+  check also sends `contribute: true`, and HISTOR adds (server, tool-set digest, day) to its public per-day count;
+  nothing else is stored (no address, no account, no tool text). The count is what shows a server that serves
+  different clients different definitions; a crawler alone sees one view. Off unless asked; implies `--histor`; never
+  sent without a digest. The report says per server whether HISTOR counted it (an unlisted server is not counted).
+- **Gateway adapters for LiteLLM and Portkey.** `integrations/litellm/warden_guardrail.py` is a LiteLLM custom
+  guardrail for MCP tool calls (mode `pre_mcp_call`): it asks the gateway's `/v1/pre` and blocks anything but
+  `allow`. The gateway answers Portkey's webhook guardrail at `POST /v1/portkey`: the tool calls the model proposes
+  (Chat Completions or Responses shape) go through the flow guard, `verdict: false` when one is refused. Neither
+  platform shows WARDEN a tool's result, so both judge every call as made after outside text (the strict reading).
 - **A behaviour hint that moved alone is named as such.** A changed tool whose hints moved now carries `hintsAlone`
   (`status_mcp_server` changes, `scan --lock` changes, `hintsMovedAlone()` in the library): true when nothing else in
   the definition differs. The review text and the Markdown summary say "only the hint changed", and a tool that now

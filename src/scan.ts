@@ -39,6 +39,8 @@ export interface ScanOptions {
   feedKey?: string;
   histor: boolean;
   historUrl: string;
+  /** --histor-contribute: also add (server, digest, day) to HISTOR's public count. Off unless asked. */
+  historContribute?: boolean;
   /** Opt-in meaning-based check; absent unless both --classifier-url and --classifier-model are given. */
   classifier?: ClassifierOptions & { blocks: boolean };
   format: 'table' | 'json';
@@ -58,6 +60,8 @@ export interface HistorSummary {
   packageVersion?: string;
   /** HISTOR's id for the server: what its feed takes in `watch=`. */
   targetId?: string;
+  /** --histor-contribute only: whether HISTOR counted this digest (an unlisted server is not counted). */
+  contributed?: boolean;
   match?: string;
   note?: string;
   page?: string;
@@ -162,6 +166,8 @@ Verdicts
                          (remote: endpoint + digest; npm/PyPI stdio: package name + digest)
                          (sends the endpoint without query or credentials, and a digest; never tool text)
   --histor-url URL       default ${DEFAULT_HISTOR_URL}
+  --histor-contribute    also add (server, digest, day) to HISTOR's public per-day count, so a server that shows
+                         different clients different definitions shows up; nothing else is stored (implies --histor)
   --classifier-url URL --classifier-model NAME
                          also ask a model you choose (OpenAI-compatible: Ollama, vLLM, a hosted API)
                          whether each tool's text directs the model. Sends tool definitions to that URL.
@@ -234,6 +240,7 @@ export async function parseScanArgs(argv: string[], env: NodeJS.ProcessEnv = pro
       case '--feed-key': opts.feedKey = value(arg); break;
       case '--histor': opts.histor = true; break;
       case '--histor-url': opts.historUrl = value(arg); opts.histor = true; break;
+      case '--histor-contribute': opts.historContribute = true; opts.histor = true; break;
       case '--classifier-url': classifierUrl = value(arg); break;
       case '--classifier-model': classifierModel = value(arg); break;
       case '--classifier-reasoning-effort': classifierReasoning = value(arg); break;
@@ -577,7 +584,7 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
       else {
         try {
           const query = target.endpoint ? { endpoint: target.endpoint } : { package: target.package };
-          const answer: HistorCheck = await historCheck(opts.historUrl, { ...query, ...(mtlDigest ? { toolSetDigest: mtlDigest } : {}) },
+          const answer: HistorCheck = await historCheck(opts.historUrl, { ...query, ...(mtlDigest ? { toolSetDigest: mtlDigest, ...(opts.historContribute ? { contribute: true } : {}) } : {}) },
             { fetchImpl: deps.historFetch, userAgent: historUserAgent(version) });
           const seenVersion = typeof answer.target?.packageVersion === 'string' ? displaySafe(answer.target.packageVersion, 64) : undefined;
           const targetId = typeof answer.target?.id === 'string' && /^[0-9a-f]{16}$/.test(answer.target.id) ? answer.target.id : undefined;
@@ -592,6 +599,7 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
             : `in the registry entry${declaredVersion ? ` of version ${declaredVersion}` : ''}`;
           histor = { ...(target.package ? { package: target.package } : {}), ...(seenVersion ? { packageVersion: seenVersion } : {}), ...(targetId ? { targetId } : {}),
             match: String(answer.match), note: typeof answer.note === 'string' ? displaySafe(answer.note, 400) : undefined,
+            ...(opts.historContribute && mtlDigest ? { contributed: answer.contributed === true } : {}),
             page: answer.target?.page, unchangedSince: answer.observed?.unchangedSince, changes: answer.observed?.changes,
             ...(declared ? { declared: { ...(declaredWhen ? { when: declaredWhen } : {}), ...(declaredVersion ? { registryVersion: declaredVersion } : {}), ...(declaredSince ? { since: declaredSince } : {}),
               source: declaredUrl ? 'url' : 'registry', ...(declaredUrl ? { url: declaredUrl } : {}) } } : {}) };

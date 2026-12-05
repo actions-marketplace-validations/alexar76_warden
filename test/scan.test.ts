@@ -8,7 +8,7 @@ import { toSarif, toMarkdown, toTable, toJson, mdCode, mdBlock, historHint } fro
 import { FilePinStore } from '../src/pin-store.js';
 import type { ConfiguredServer } from '../src/scan-config.js';
 import { mtlToolSetDigest } from '../src/mtl.js';
-import { historUserAgent } from '../src/histor.js';
+import { historCheck, historUserAgent } from '../src/histor.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/wrap-server.mjs', import.meta.url));
 const dirs: string[] = [];
@@ -273,6 +273,27 @@ describe('scan: HISTOR, privacy first', () => {
     expect(s.keyed!.histor!.notSent).toMatch(/credential/);
     expect(s.pub!.findings.find(f => f.code === 'HISTOR_UNSEEN_TOOLSET')).toMatchObject({ advisory: true });
     expect(s.pub!.allow).toBe(true);
+  });
+
+  it('--histor-contribute adds contribute:true next to the digest, and reports whether HISTOR counted it', async () => {
+    const dir = tmp(), cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { pub: { type: 'http', url: 'https://jobs.example.org/mcp' } } }));
+    const bodies: unknown[] = [];
+    const historFetch = (async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ match: 'same', contributed: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const opts = await parseScanArgs([cfg, '--histor-contribute', '--state-dir', join(dir, 's')], {});
+    expect(opts.histor).toBe(true);
+    const report = await runScan(opts, { fetch: async () => ({ tools }), historFetch });
+    expect(Object.keys(bodies[0] as object).sort()).toEqual(['contribute', 'endpoint', 'toolSetDigest']);
+    expect(byKey(report).pub!.histor!.contributed).toBe(true);
+    // The library never sends `contribute` without a digest, whatever the caller asks.
+    const sent: unknown[] = [];
+    const capture = (async (_u: unknown, init?: { body?: string }) => { sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ match: 'unknown' }), { status: 200 }); }) as typeof fetch;
+    await historCheck('https://histor.example', { endpoint: 'https://a.example/mcp', contribute: true }, { fetchImpl: capture });
+    expect(sent[0]).toEqual({ endpoint: 'https://a.example/mcp' });
   });
 
   it('marks a check that runs in CI, and says nothing else about where it ran', () => {

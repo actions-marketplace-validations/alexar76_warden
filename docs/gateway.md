@@ -167,6 +167,26 @@ would have refused.
 guard's guess and a `labels` block to correct and paste into the flow policy. A tool without a label is treated as an
 unknown MCP tool: its result is outside text, and it counts as a send when its name or arguments say so.
 
+## LiteLLM and Portkey
+
+Two platforms call the decision service themselves, through their guardrail hooks:
+
+- **LiteLLM AI Gateway** — `integrations/litellm/warden_guardrail.py`, a custom guardrail in mode `pre_mcp_call`. Before
+  each MCP tool call LiteLLM passes it the tool, the arguments and the server; it asks `/v1/pre` and blocks anything
+  but `allow`. If the gateway is unreachable the call is refused (`fail_open: true` lets it through and logs it).
+- **Portkey** — a guardrail check of type Webhook on the output, URL `/v1/portkey`, header
+  `Authorization: Bearer <token>`, action deny. On `afterRequestHook` the gateway reads the tool calls the model
+  proposes (Chat Completions or Responses shape) and answers `verdict: false` when the flow guard refuses one.
+
+Neither platform shows WARDEN a tool's result, so the gateway cannot know what a conversation has read: every call
+is judged strictly, as made after outside text. Reads go through; a call that sends data out or acts for the user is
+refused unless its destination is confirmed by the destination policy. With no chat to bind an approval to, a call
+the flow guard would ask about is refused with its reason. For approvals and per-chat state, put the MCP servers
+behind the gateway's own `/mcp/<name>` proxy instead. Portkey passes the answer whenever the check does not run — a webhook
+timeout, or a guardrail config it cannot execute (both seen in a gVisor run on 2026-12-05) — so run the gateway next
+to it and alert on its health. Setup and what was checked: `integrations/litellm/README.md`,
+`integrations/portkey/README.md`.
+
 ## Deployment
 
 - Keep the gateway and the tool servers on a private network. The tool servers must be reachable **only** through the

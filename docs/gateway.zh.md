@@ -151,6 +151,24 @@ stateDiagram-v2
 `warden-mcp gateway labels --config gateway.json` 列出对话用过但没有运营者标签的工具，附上守卫的推测和一段可修改后粘贴进
 策略的 `labels`。没有标签的工具按未知 MCP 工具处理：其结果是外部文本，当其名字或参数表明在发送时，就算作发送。
 
+## LiteLLM 与 Portkey
+
+有两个平台会通过各自的 guardrail（平台在执行操作前调用的检查）直接调用决策服务：
+
+- **LiteLLM AI Gateway** —— `integrations/litellm/warden_guardrail.py`，一个 `pre_mcp_call` 模式的自定义 guardrail。每次 MCP
+  工具调用之前，LiteLLM 会把工具、参数和服务器交给它；它询问 `/v1/pre`，凡不是 `allow` 的一律阻止。网关不可用时调用被拒绝
+  （`fail_open: true` 会放行并记录）。
+- **Portkey** —— 在输出端添加 Webhook 类型的 guardrail 检查，URL 为 `/v1/portkey`，请求头 `Authorization: Bearer <token>`，
+  动作为 deny。在 `afterRequestHook` 上，网关读取模型提出的工具调用（Chat Completions 或 Responses 格式），只要流向守卫拒绝
+  其中一个，就回答 `verdict: false`。
+
+这两个平台都不会把工具的结果交给 WARDEN，所以网关无法知道对话已经读过什么：每个调用都从严判定，视为在读取外部文本之后发出。
+读取类调用放行；向外发送数据或代表用户行动的调用，除非其目标已由目标策略确认，否则被拒绝。由于没有可以绑定批准的对话，
+流向守卫本会询问的调用会连同原因一起被拒绝。如需批准和按对话的状态，请把 MCP 服务器放在网关自己的 `/mcp/<name>` 代理之后。
+只要检查没有执行——Webhook 超时，或 guardrail 配置无法执行（2026-12-05 在 gVisor 中运行时两种情况都出现过）——Portkey 就会放行回答，
+因此请把网关部署在它旁边，并监控它的健康状态。配置与已检查内容：`integrations/litellm/README.md`、
+`integrations/portkey/README.md`。
+
 ## 部署
 
 - 把网关和工具服务器放在私有网络中。工具服务器必须**只能**经由网关访问，否则客户端可以绕过网关。

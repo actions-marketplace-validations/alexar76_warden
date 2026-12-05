@@ -176,6 +176,31 @@ l’opérateur, avec l’estimation du garde et un bloc `labels` à corriger et 
 étiquette est traité comme un outil MCP inconnu : son résultat est du texte extérieur, et il compte comme un envoi
 quand son nom ou ses arguments le disent.
 
+## LiteLLM et Portkey
+
+Deux plateformes appellent elles-mêmes le service de décision par leurs guardrails (la vérification que la
+plateforme lance avant d’agir) :
+
+- **LiteLLM AI Gateway** — `integrations/litellm/warden_guardrail.py`, un guardrail personnalisé en mode
+  `pre_mcp_call`. Avant chaque appel d’outil MCP, LiteLLM lui transmet l’outil, les arguments et le serveur ; il
+  interroge `/v1/pre` et bloque tout ce qui n’est pas `allow`. Si la passerelle est injoignable, l’appel est refusé
+  (`fail_open: true` le laisse passer et le journalise).
+- **Portkey** — une vérification guardrail de type Webhook sur la sortie, URL `/v1/portkey`, en-tête
+  `Authorization: Bearer <jeton>`, action deny. Sur `afterRequestHook`, la passerelle lit les appels d’outils que
+  propose le modèle (forme Chat Completions ou Responses) et répond `verdict: false` quand la garde de flux en refuse
+  un.
+
+Aucune des deux plateformes ne montre à WARDEN le résultat d’un outil : la passerelle ne sait donc pas ce que la
+conversation a lu, et chaque appel est jugé de façon stricte, comme fait après la lecture de texte extérieur. Les
+lectures passent ; un appel qui envoie des données au-dehors ou agit pour l’utilisateur est refusé, sauf si la
+politique de destinataires confirme son destinataire. Sans conversation à laquelle rattacher une approbation, un appel
+sur lequel la garde de flux poserait la question est refusé avec sa raison. Pour les approbations et l’état par
+conversation, placez les serveurs MCP derrière le proxy de la passerelle, `/mcp/<nom>`. Portkey laisse passer la
+réponse chaque fois que la vérification ne s’exécute pas — webhook hors délai ou configuration de guardrail
+inexécutable, deux cas vus lors d’un essai sous gVisor le 2026-12-05 : faites tourner la passerelle à côté et surveillez
+son état. Mise en place et vérifications :
+`integrations/litellm/README.md`, `integrations/portkey/README.md`.
+
 ## Déploiement
 
 - Gardez la passerelle et les serveurs d’outils sur un réseau privé. Les serveurs d’outils doivent être joignables

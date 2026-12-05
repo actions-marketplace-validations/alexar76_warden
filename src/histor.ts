@@ -29,10 +29,15 @@ export interface HistorQuery {
   name?: string;
   /** `sha256-<base64>` from {@link mtlToolSetDigest}. */
   toolSetDigest?: string;
+  /** Opt-in (`warden scan --histor-contribute`): add (server, digest, day) to HISTOR's public per-day count, the only
+   *  way a server that shows different clients different definitions becomes visible. Sent only with a digest. */
+  contribute?: boolean;
 }
 
 export interface HistorCheck {
   match: HistorMatch | string;
+  /** True when HISTOR counted this client's digest (the request asked to contribute and the server is listed). */
+  contributed?: boolean;
   note?: string;
   checkedAt?: string;
   issuer?: string;
@@ -115,12 +120,13 @@ export async function historCheck(base: string, query: HistorQuery, opts: Histor
   const root = new URL(base);
   if (root.protocol !== 'https:' && root.protocol !== 'http:') throw new HistorError('HISTOR URL must be http(s)');
   if (!query.endpoint && !query.package && !query.name) throw new HistorError('a HISTOR check needs an endpoint, a package or a name');
-  // Only these fields, ever. `tools` and `contribute` are deliberately not forwarded.
+  // Only these fields, ever. `tools` is never forwarded; `contribute` only when the user opted in and a digest goes too.
   const body: HistorQuery = {};
   if (query.endpoint) body.endpoint = query.endpoint;
   else if (query.package) body.package = query.package;
   if (query.name) body.name = query.name;
   if (query.toolSetDigest) body.toolSetDigest = query.toolSetDigest;
+  if (query.contribute === true && query.toolSetDigest) body.contribute = true;
   const url = new URL('/api/v1/check', root);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 10_000);

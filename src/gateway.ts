@@ -19,6 +19,7 @@ import { OpenApiProxy, operationsOf } from './gateway-openapi.js';
 import { packageVersion } from './mcp-rpc.js';
 import { displaySafe } from './index.js';
 import { MaskRefusal, USER_ORIGIN } from './mask.js';
+import { portkeyVerdict } from './gateway-portkey.js';
 
 export { operationsOf };
 
@@ -136,6 +137,8 @@ export function createGateway(config: GatewayConfig, env: NodeJS.ProcessEnv = pr
           return send(res, 200, { text: decider.reveal(w, b.text) });
         }
         case '/v1/approve': return send(res, 200, decider.approve(w, b.code, b.approved, b.peek === true));
+        // Portkey's webhook guardrail (gateway-portkey.ts): the model's proposed tool calls, judged strictly.
+        case '/v1/portkey': return send(res, 200, portkeyVerdict(decider, b));
       }
       return send(res, 404, { error: 'unknown route' });
     }
