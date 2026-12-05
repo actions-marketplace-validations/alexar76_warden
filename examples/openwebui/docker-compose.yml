@@ -16,7 +16,7 @@ networks:
 
 services:
   fixtures:                     # demo tool servers: MCP :9101 (chat), :9101/mcp-web (web), OpenAPI :9103 (notes)
-    image: node:22-bookworm-slim
+    image: node:22.23.5-bookworm-slim
     command: ["node", "/fx/fixtures.mjs"]
     environment: { FIXTURES_ROLE: tools }
     volumes: ["./fixtures:/fx:ro"]
@@ -25,7 +25,7 @@ services:
     restart: unless-stopped
 
   fakes:                        # scripted model :9100 and web search :9102, for the checks
-    image: node:22-bookworm-slim
+    image: node:22.23.5-bookworm-slim
     command: ["node", "/fx/fixtures.mjs"]
     environment: { FIXTURES_ROLE: front }
     volumes: ["./fixtures:/fx:ro"]
@@ -33,7 +33,7 @@ services:
     restart: unless-stopped
 
   warden-gateway:
-    image: node:22-bookworm-slim
+    image: node:22.23.5-bookworm-slim
     command: ["node", "/warden/dist/mcp-server.js", "gateway", "--config", "/state/gateway.json"]
     environment:
       WARDEN_GATEWAY_TOKEN: ${WARDEN_GATEWAY_TOKEN:?}
