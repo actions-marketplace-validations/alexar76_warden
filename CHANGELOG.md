@@ -7,7 +7,8 @@
   `toolDigests` (contract and extras, so a flipped `readOnlyHint` shows), the time and the session. Names and digests
   only, never arguments, results or tool text. The record is written before the call is sent, and a record that cannot
   be written refuses the call. `callRecord`, `appendCallRecord` and `amepToolDigest` are exported; the last gives the
-  digests in the form an AMEP interpretation record carries (`x-mcp-tool-set-digest`), so a later dispute can check
+  digests in the form an AMEP interpretation record carries (`x-mcp-tool-set-digest`: the per-tool values as in the
+  vectors' `perTool` rows, `{hex}` or `{error}`, extras `null` when absent), so a later dispute can check
   which definition the host relied on against a HISTOR label. Contributed by Staford Titus Selvaraj.
 - **Per-tool digests (mcp-tool-set-digest/1 section 9) in the library.** `toolDigests(tool)` gives one tool's
   two digests, of its contract entry alone and of its extras alone (`{hex}` or `{error}`; extras `null` when the tool

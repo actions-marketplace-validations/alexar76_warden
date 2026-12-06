@@ -48,12 +48,11 @@ describe('call records', () => {
     expect(callRecord({ server: 's', definition: base }).digests.extras).toBeNull();
   });
 
-  it('give the AMEP form, or nothing when a digest could not be computed', () => {
+  it('give the AMEP form: the per-tool values as they are, errors and null included', () => {
     const r = callRecord({ server: 's', definition: { name: 't', description: 'd', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } } });
-    const a = amepToolDigest(r)!;
-    expect(a).toEqual({ profile: PER_TOOL_PROFILE, tool: 't', contract: (r.digests.contract as { hex: string }).hex, extras: (r.digests.extras as { hex: string }).hex });
-    expect(amepToolDigest({ ...r, digests: { ...r.digests, contract: { error: 'TSD-DEPTH' } } })).toBeUndefined();
-    expect(amepToolDigest({ ...r, digests: { ...r.digests, extras: null } })!.extras).toBeNull();
+    expect(amepToolDigest(r)).toEqual({ profile: PER_TOOL_PROFILE, tool: 't', contract: r.digests.contract, extras: r.digests.extras });
+    expect(amepToolDigest({ ...r, digests: { ...r.digests, contract: { error: 'TSD-DEPTH' } } }).contract).toEqual({ error: 'TSD-DEPTH' });
+    expect(amepToolDigest({ ...r, digests: { ...r.digests, extras: null } }).extras).toBeNull();
   });
 
   it('append as JSON lines, and refuse loudly when the file cannot be written', () => {

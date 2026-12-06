@@ -50,12 +50,11 @@ export function appendCallRecord(path: string, record: CallRecord): void {
 }
 
 /**
- * The digests in the form an AMEP interpretation record carries them (member `x-mcp-tool-set-digest`), or
- * undefined when either digest could not be computed. A tool with no extras has `extras: null`.
+ * The digests in the form an AMEP interpretation record carries them (member `x-mcp-tool-set-digest`, AMEP's MCP
+ * binding): each part as its section 9 per-tool value, `{hex}` or `{error}`, and `extras: null` for a tool with no
+ * extras, exactly as in the specification's `perTool` rows, so a record can be checked against the vectors as is.
  */
 export function amepToolDigest(record: CallRecord):
-  { profile: typeof PER_TOOL_PROFILE; tool: string; contract: string; extras: string | null } | undefined {
-  const { contract, extras } = record.digests;
-  if ('error' in contract || (extras && 'error' in extras)) return undefined;
-  return { profile: PER_TOOL_PROFILE, tool: record.tool, contract: contract.hex, extras: extras ? extras.hex : null };
+  { profile: typeof PER_TOOL_PROFILE; tool: string; contract: PerToolValue; extras: PerToolValue | null } {
+  return { profile: PER_TOOL_PROFILE, tool: record.tool, contract: record.digests.contract, extras: record.digests.extras };
 }
