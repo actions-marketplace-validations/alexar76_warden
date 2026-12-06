@@ -13,6 +13,7 @@ import { parseWrapArgs } from '../src/wrap-cli.js';
 import { FilePinStore, pinRevision } from '../src/pin-store.js';
 import { observationPath } from '../src/wrap-state.js';
 import { flowPaths, publicRequestDigest, runFlowHook } from '../src/flow-guard.js';
+import { toolDigests } from '../src/tool-set-digest.js';
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), '..');
 const bin = join(root, 'dist/mcp-server.js'), fixture = join(root, 'test/fixtures/wrap-server.mjs');
@@ -62,6 +63,26 @@ function ttyPins(dir: string, action: string, mutate?: string) {
 }
 
 describe('wrap proxy', () => {
+  it('--call-record writes which definition each call relied on: names and per-tool digests only', async () => {
+    const dir = state(), file = join(dir, 'records', 'calls.jsonl');
+    const h = harness({ dir, flags: ['--results', 'off', '--call-record', file] });
+    await ready(h);
+    expect(existsSync(file)).toBe(false); // listing tools is not a call
+    expect((await h.request('tools/call', { name: 'notes' })).result).toBeTruthy();
+    const lines = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    const { name: _name, ...digests } = toolDigests({ name: 'notes', description: 'Read notes.', inputSchema: { type: 'object' } });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ type: 'warden-call-record/1', server: 'fixture', tool: 'notes', digests: { profile: 'mcp-tool-set-digest/1#9', ...digests } });
+    expect(Object.keys(lines[0]).sort()).toEqual(['at', 'digests', 'server', 'tool', 'type']);
+    await h.stop();
+  });
+  it('--call-record that cannot be written refuses the call instead of running it unrecorded', async () => {
+    const dir = state();
+    const h = harness({ dir, flags: ['--results', 'off', '--call-record', dir] }); // a directory, not a file
+    await ready(h);
+    expect((await h.request('tools/call', { name: 'notes' })).error).toBeTruthy();
+    await h.stop();
+  });
   it.each([false, true])('clean server, raw results, framing lsp=%s and 5 MiB response', async lsp => {
     const h = harness({ lsp, flags: ['--results', 'off'], config: { large: true } });
     expect((await h.init()).result.capabilities.tools.listChanged).toBe(true);

@@ -56,6 +56,9 @@ export { wildcardMatch } from "./glob.js";
 // (HISTOR's labels, an AMEP interpretation record) rather than with WARDEN's own pins.
 export { contractDigest, extrasDigest, extrasObject, perToolContract, perToolExtras, perToolDigests, toolDigests, digestBytes, sameDigest, ToolSetDigestError, TOOL_SET_DIGEST_SPEC } from "./tool-set-digest.js";
 export type { ToolDigests, PerToolValue } from "./tool-set-digest.js";
+// Call records: which definition, hint included, a call relied on (opt-in; names and digests only).
+export { callRecord, appendCallRecord, amepToolDigest, CALL_RECORD_TYPE, PER_TOOL_PROFILE } from "./call-record.js";
+export type { CallRecord } from "./call-record.js";
 export { checkAnswerConstraints } from "./flow-guard-constraints.js";
 export { createAnswerGate } from "./answer-gate.js";
 export type { AnswerGate, AnswerGateOptions, AnswerRule, AnswerRecord, AnswerScalar, AnswerCatalog, StructuredAnswer, AnswerGateCode, AnswerGateViolation, AnswerGateDecision, AnswerGateRequest, AnswerGateRunOptions, AnswerGateRunResult } from "./answer-gate.js";

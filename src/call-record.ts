@@ -1,0 +1,61 @@
+/**
+ * Call records: which tool definition, hint included, a call relied on when WARDEN let it through.
+ *
+ * A record is opt-in and carries names and digests only: the server, the tool, the tool's two per-tool digests
+ * (mcp-tool-set-digest/1 section 9: its contract entry, and its extras, which hold annotations such as
+ * `readOnlyHint`), the time and the session. Never arguments, results or tool text, so a record can be kept or
+ * shared without exposing what the call did or what the tool says.
+ *
+ * Its use is after the fact: a dispute about a call can check the two digests against what the server publicly
+ * served at that time (a HISTOR label), and an AMEP interpretation record can carry them, so a verifier knows
+ * which definition the host relied on (`amepToolDigest`).
+ */
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { toolDigests, type PerToolValue } from './tool-set-digest.js';
+
+export const CALL_RECORD_TYPE = 'warden-call-record/1';
+/** The per-tool digests of mcp-tool-set-digest/1, section 9. */
+export const PER_TOOL_PROFILE = 'mcp-tool-set-digest/1#9';
+
+export interface CallRecord {
+  type: typeof CALL_RECORD_TYPE;
+  /** When WARDEN let the call through, RFC 3339 UTC. */
+  at: string;
+  /** The server's name as WARDEN knows it (`--flow NAME`, `--id`, or the wrapper's derived id). */
+  server: string;
+  tool: string;
+  /** The session the call belongs to, when WARDEN knows one. */
+  session?: string;
+  digests: { profile: typeof PER_TOOL_PROFILE; contract: PerToolValue; extras: PerToolValue | null };
+}
+
+/** The record for one call, from the definition WARDEN checked it against. Throws as `toolDigests` does for an entry that is not a tool. */
+export function callRecord(input: { server: string; definition: unknown; at?: Date; session?: string }): CallRecord {
+  const d = toolDigests(input.definition);
+  return {
+    type: CALL_RECORD_TYPE,
+    at: (input.at ?? new Date()).toISOString(),
+    server: input.server,
+    tool: d.name,
+    ...(input.session ? { session: input.session } : {}),
+    digests: { profile: PER_TOOL_PROFILE, contract: d.contract, extras: d.extras },
+  };
+}
+
+/** Append one record as a JSON line (file mode 0600). Throws if it cannot be written: a caller that promised a record refuses the call instead. */
+export function appendCallRecord(path: string, record: CallRecord): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  appendFileSync(path, JSON.stringify(record) + '\n', { mode: 0o600 });
+}
+
+/**
+ * The digests in the form an AMEP interpretation record carries them (member `x-mcp-tool-set-digest`), or
+ * undefined when either digest could not be computed. A tool with no extras has `extras: null`.
+ */
+export function amepToolDigest(record: CallRecord):
+  { profile: typeof PER_TOOL_PROFILE; tool: string; contract: string; extras: string | null } | undefined {
+  const { contract, extras } = record.digests;
+  if ('error' in contract || (extras && 'error' in extras)) return undefined;
+  return { profile: PER_TOOL_PROFILE, tool: record.tool, contract: contract.hex, extras: extras ? extras.hex : null };
+}
