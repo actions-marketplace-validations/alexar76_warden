@@ -107,7 +107,7 @@ git add warden.lock.json
 npx -y @aimarket/warden@0.42.0 scan --project --lock warden.lock.json                 # 退出码 1：服务器是新的、启动方式不同或列出了别的工具
 ```
 
-在 CI 中，GitHub Action 在每个 pull request 上执行第二条命令，并按计划任务告诉你上游的服务器发生了变化（[lock 文件](docs/scan.zh.md) · [团队使用](docs/teams.md)）。每个条目还保存了 `mcp-tool-set-digest/1` 的契约摘要，其他工具以同样的方式计算它，因此你锁定的内容可以与 HISTOR 这样的公开记录比对，而无需发送任何工具文本。支持 MCP 拦截器扩展的网关或客户端，可以在每次 `tools/list` 时提出同样的问题：[`warden-mcp interceptor`](docs/interceptor.md)（实验性）。
+在 CI 中，GitHub Action 在每个 pull request 上执行第二条命令，并按计划任务告诉你上游的服务器发生了变化（[lock 文件](docs/scan.zh.md) · [团队使用](docs/teams.md)）。每个条目还保存了 `mcp-tool-set-digest/1` 的契约摘要，其他工具以同样的方式计算它，因此你锁定的内容可以与 HISTOR 这样的公开记录比对，而无需发送任何工具文本。库还导出同样的摘要，以及第 9 节的逐工具摘要（`toolDigests`、`perToolDigests`）：每个工具两个，一个对应描述和 schema，一个对应 `readOnlyHint` 等工具注解，因此一条决策记录可以说明它依据的是哪个定义，包括提示（hint）。支持 MCP 拦截器扩展的网关或客户端，可以在每次 `tools/list` 时提出同样的问题：[`warden-mcp interceptor`](docs/interceptor.md)（实验性）。
 
 **面向服务器发布者。** 如果在安装了 HISTOR 沙箱所没有的东西（启动器的运行器、每个操作系统各一个）的地方，你的服务器列出的是别的工具，`npx -y @aimarket/warden@0.42.0 declare --out mcp-tool-sets.json -- <你的服务器>` 会把这些工具集写进一个文件，由你发布在自己的域名上；拿到这些工具集的人看到的将是发布者的声明，而不是陌生的工具集。参见 [scan 指南](docs/scan.zh.md)。
 

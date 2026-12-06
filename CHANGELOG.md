@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Per-tool digests (mcp-tool-set-digest/1 section 9) in the library.** `toolDigests(tool)` gives one tool's
+  two digests, of its contract entry alone and of its extras alone (`{hex}` or `{error}`; extras `null` when the tool
+  carries none): a hint that flips moves only the extras digest. `perToolDigests(tools)` gives every tool's row in the
+  specification's order (two tools sharing a name keep a row each), and `perToolExtras(tools)` is the companion of
+  `perToolContract`. The digest functions (`contractDigest`, `extrasDigest`, the per-tool ones, `sameDigest`) are now
+  exported from the package. Checked against the 93 vectors of the specification, whose `perTool` lists come from
+  its three reference implementations. For a record of which definition, hint included, a decision relied on (AMEP's
+  interpretation record).
 - **`warden scan --histor-contribute`: an opt-in count that makes split views visible.** With the flag, the HISTOR
   check also sends `contribute: true`, and HISTOR adds (server, tool-set digest, day) to its public per-day count;
   nothing else is stored (no address, no account, no tool text). The count is what shows a server that serves
