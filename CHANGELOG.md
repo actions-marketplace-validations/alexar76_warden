@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Fix: `scan` and `declare` digest the tool list as the server sent it.** The client fills in a missing
+  `inputSchema` (`{"type": "object", "properties": {}}`) so every gate reads one shape, and the MTL/1 digest was
+  computed after that. For a server with a tool that omits `inputSchema` (MCP requires it; some servers leave it
+  out), `scan` reported, locked and sent HISTOR a digest no other implementation computes, so HISTOR's check said
+  "never seen", `--histor-contribute` counted a set nobody serves, and `declare` declared one. The digest now comes
+  from the entries as sent (`FetchedServer.observed`), as the stdio wrapper's declared-set check already did; a
+  missing description was never affected (the specification reads it as ""). For such a server, the lock file's
+  `mtlDigest` changes once at the next `--update-lock`; approvals are kept (they sign `toolsHash`, which is
+  unchanged). Found while reviewing an outside pull request that made the same mistake.
 - **Per-tool digests (mcp-tool-set-digest/1 section 9) in the library.** `toolDigests(tool)` gives one tool's
   two digests, of its contract entry alone and of its extras alone (`{hex}` or `{error}`; extras `null` when the tool
   carries none): a hint that flips moves only the extras digest. `perToolDigests(tools)` gives every tool's row in the

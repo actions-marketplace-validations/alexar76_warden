@@ -275,6 +275,33 @@ describe('scan: HISTOR, privacy first', () => {
     expect(s.pub!.allow).toBe(true);
   });
 
+  it('digests the tool list as the server sent it, not with a filled-in inputSchema (scan, lock and HISTOR)', async () => {
+    // mcp-tool-set-digest/1 reference implementation, for [{"name": "notes", "description": "Read notes."}]:
+    const asSent = 'sha256-soa5E2LxhsMqq6J6qrAqjxg+BrhF+uSP8lsxfJ7frM8=';
+    const withDefault = 'sha256-qDvvv4h3/joyH/LuTulGgHVVsFDRnVIX8WlIN0bekzI='; // inputSchema {type: object, properties: {}} filled in
+    const dir = project({ notes: { tools: [{ name: 'notes', description: 'Read notes.' }] } }), lock = join(dir, 'warden.lock.json');
+    const r = await runScan(await opts(dir, ['--lock', lock, '--update-lock']));
+    expect(byKey(r).notes!.mtlDigest).toBe(asSent);
+    expect(JSON.parse(readFileSync(lock, 'utf8')).servers.notes.mtlDigest).toBe(asSent);
+    expect(mtlToolSetDigest([{ name: 'notes', description: 'Read notes.', inputSchema: { type: 'object', properties: {} } }])).toBe(withDefault);
+
+    const cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { pub: { type: 'http', url: 'https://jobs.example.org/mcp' } } }));
+    const bodies: Array<{ toolSetDigest?: string }> = [];
+    const historFetch = (async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ match: 'same' }), { status: 200 });
+    }) as typeof fetch;
+    const observed = [{ name: 'notes', description: 'Read notes.' }];
+    const filled = [{ ...observed[0]!, inputSchema: { type: 'object', properties: {} } }];
+    await runScan(await parseScanArgs([cfg, '--histor-contribute', '--state-dir', join(dir, 's')], {}), { fetch: async () => ({ tools: filled, observed }), historFetch });
+    expect(bodies[0]!.toolSetDigest).toBe(asSent);
+    // A caller that supplies no `observed` (an older fetch) still gets the digest of the tools it gave.
+    bodies.length = 0;
+    await runScan(await parseScanArgs([cfg, '--histor', '--state-dir', join(dir, 's2')], {}), { fetch: async () => ({ tools: filled }), historFetch });
+    expect(bodies[0]!.toolSetDigest).toBe(withDefault);
+  });
+
   it('--histor-contribute adds contribute:true next to the digest, and reports whether HISTOR counted it', async () => {
     const dir = tmp(), cfg = join(dir, 'c.json');
     writeFileSync(cfg, JSON.stringify({ mcpServers: { pub: { type: 'http', url: 'https://jobs.example.org/mcp' } } }));

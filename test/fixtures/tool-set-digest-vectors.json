@@ -282,6 +282,28 @@
       ]
     },
     {
+      "id": "input-schema-client-default",
+      "note": "The list a client has after filling in a missing inputSchema with a default of its own ({\"type\":\"object\",\"properties\":{}}): another list, not input-schema-absent. Digests are computed from the list as the server sent it (section 3).",
+      "tools": "[{\"name\":\"t\",\"description\":\"d\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]",
+      "contract": {
+        "digest": "sha256-RsYME8ErgmKh7E5hzA3WYYqWwip2MLIHfs7s6yj8dk8=",
+        "hex": "sha256:46c60c13c12b8262a1ec4e61cc0dd6618a96c22a7630b2077eceeceb28fc764f",
+        "canonical": "[{\"description\":\"d\",\"inputSchema\":{\"properties\":{},\"type\":\"object\"},\"name\":\"t\"}]"
+      },
+      "extras": {
+        "digest": null
+      },
+      "perTool": [
+        {
+          "name": "t",
+          "contract": {
+            "hex": "96d415c5d5cb3c53affead623584360c938e71b1199e6edfd084a2f0c8c4afae"
+          },
+          "extras": null
+        }
+      ]
+    },
+    {
       "id": "output-schema-absent",
       "note": "No outputSchema.",
       "tools": "[{\"name\":\"t\",\"description\":\"d\",\"inputSchema\":{\"type\":\"object\"}}]",
@@ -2418,6 +2440,13 @@
     }
   ],
   "differ": [
+    {
+      "ids": [
+        "input-schema-absent",
+        "input-schema-client-default"
+      ],
+      "digest": "contract"
+    },
     {
       "ids": [
         "output-schema-absent",

@@ -572,7 +572,8 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
     if (lockMissing) { findings.push(lockMissing); if (allow) decidedBy = 'lock'; allow = false; }
 
     let mtlDigest: string | undefined, mtlError: string | undefined;
-    try { mtlDigest = mtlToolSetDigest(fetched.tools); }
+    // From the entries as the server sent them: a filled-in inputSchema would give a digest HISTOR never computes.
+    try { mtlDigest = mtlToolSetDigest(fetched.observed ?? fetched.tools); }
     catch (err) { mtlError = err instanceof MtlError ? err.code : String(err); }
 
     let histor: HistorSummary | undefined;

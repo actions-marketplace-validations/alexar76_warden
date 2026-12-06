@@ -133,7 +133,8 @@ export function serverJsonBlock(sets: DeclaredSet[], url?: string): Record<strin
 /** The set this machine gets from a server, ready to declare. */
 export function setFrom(fetched: FetchedServer, when?: string): DeclaredSet {
   let digest: string;
-  try { digest = mtlToolSetDigest(fetched.tools); }
+  // From the entries as the server sent them, as HISTOR digests them: a filled-in default would declare a set nobody serves.
+  try { digest = mtlToolSetDigest(fetched.observed ?? fetched.tools); }
   catch (err) { throw new DeclareError(`the tool set has no MTL/1 digest (${err instanceof MtlError ? err.code : String(err)}), so it cannot be declared or compared`); }
   const set: DeclaredSet = { digest, count: fetched.tools.length };
   const w = cleanWhen(when);
