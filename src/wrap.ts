@@ -455,8 +455,14 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
               // The checks above judged what the model wrote; the server gets the real values the policy lets it have.
               const sendArgs = restoreIn(args, tool);
               // Opt-in: which definition, hint included, this call relied on. Written before the call is sent, so
-              // a promised record that cannot be written refuses the call rather than leaving it unrecorded.
-              if (opts.callRecord) appendCallRecord(opts.callRecord, callRecord({ server: opts.flow ?? server.id, definition: def, ...(flowSession ? { session: flowSession } : {}) }));
+              // a promised record that cannot be written refuses the call rather than leaving it unrecorded. The
+              // digests are of the definition as the server sent it (`observed`), not WARDEN's normalised copy, so
+              // they match the reference implementation and HISTOR. A call with no definition (audit-only forwards
+              // unknown tools) gets no record: nothing says which definition it relied on, and a flag that only
+              // records must not change what audit-only lets through.
+              const served = opts.callRecord ? observed.find(t => t.name === name) : undefined;
+              if (opts.callRecord && served) appendCallRecord(opts.callRecord, callRecord({ server: opts.flow ?? server.id, definition: served,
+                ...(serverInfo ? { serverInfo } : {}), ...(flowSession ? { session: flowSession } : {}) }));
               tracked.set(msg.id, { kind: 'call', generation, tool, args, screenRelease: releaseScreen, atomic });
               releaseScreen = undefined;
               // Forward the inspected object: ignored duplicate JSON fields must not carry hidden bytes.

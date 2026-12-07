@@ -25,19 +25,26 @@ export interface CallRecord {
   /** The server's name as WARDEN knows it (`--flow NAME`, `--id`, or the wrapper's derived id). */
   server: string;
   tool: string;
+  /**
+   * `serverInfo` from the server's initialize result, as the server reported it: what AMEP's MCP binding builds the
+   * adapter id from when the package name is not known, and `package_version` from when the installed package's
+   * version is not known. The server's word about itself, never a verified identity; the digests are the identity.
+   */
+  serverInfo?: { name?: string; version?: string };
   /** The session the call belongs to, when WARDEN knows one. */
   session?: string;
   digests: { profile: typeof PER_TOOL_PROFILE; contract: PerToolValue; extras: PerToolValue | null };
 }
 
-/** The record for one call, from the definition WARDEN checked it against. Throws as `toolDigests` does for an entry that is not a tool. */
-export function callRecord(input: { server: string; definition: unknown; at?: Date; session?: string }): CallRecord {
+/** The record for one call, from the definition as the server sent it. Throws as `toolDigests` does for an entry that is not a tool. */
+export function callRecord(input: { server: string; definition: unknown; at?: Date; serverInfo?: { name?: string; version?: string }; session?: string }): CallRecord {
   const d = toolDigests(input.definition);
   return {
     type: CALL_RECORD_TYPE,
     at: (input.at ?? new Date()).toISOString(),
     server: input.server,
     tool: d.name,
+    ...(input.serverInfo && (input.serverInfo.name !== undefined || input.serverInfo.version !== undefined) ? { serverInfo: { ...input.serverInfo } } : {}),
     ...(input.session ? { session: input.session } : {}),
     digests: { profile: PER_TOOL_PROFILE, contract: d.contract, extras: d.extras },
   };

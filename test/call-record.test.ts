@@ -34,6 +34,9 @@ describe('call records', () => {
     const r = callRecord({ server: 'geoproje', definition: tool, at: new Date('2026-12-06T06:18:50Z'), session: 's-1' });
     expect(Object.keys(r).sort()).toEqual(['at', 'digests', 'server', 'session', 'tool', 'type']);
     expect(r).toMatchObject({ type: CALL_RECORD_TYPE, at: '2026-12-06T06:18:50.000Z', server: 'geoproje', tool: 'proje_getir', session: 's-1' });
+    const named = callRecord({ server: 'geoproje', definition: tool, serverInfo: { name: 'geoproje-mcp', version: '0.8.24' } });
+    expect(named.serverInfo).toEqual({ name: 'geoproje-mcp', version: '0.8.24' });
+    expect('serverInfo' in callRecord({ server: 'g', definition: tool, serverInfo: {} })).toBe(false);
     expect(r.digests.profile).toBe(PER_TOOL_PROFILE);
     const text = JSON.stringify(r);
     for (const leak of ['Returns a stored', 'kaydet_yolu', 'readOnlyHint']) expect(text).not.toContain(leak);

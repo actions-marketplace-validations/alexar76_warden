@@ -4,9 +4,11 @@
 
 - **`warden wrap --call-record FILE`: which definition a call relied on.** Opt-in. For every call the wrapper lets
   through, one JSON line (`warden-call-record/1`): the server, the tool, the tool's two per-tool digests from
-  `toolDigests` (contract and extras, so a flipped `readOnlyHint` shows), the time and the session. Names and digests
-  only, never arguments, results or tool text. The record is written before the call is sent, and a record that cannot
-  be written refuses the call. `callRecord`, `appendCallRecord` and `amepToolDigest` are exported; the last gives the
+  `toolDigests` (contract and extras, so a flipped `readOnlyHint` shows), the server's reported `serverInfo`, the time
+  and the session. The digests are of the definition as the server sent it, so they match HISTOR's labels. Names and
+  digests only, never arguments, results or tool text. The record is written before the call is sent, and a record
+  that cannot be written refuses the call. A call with no definition (an unknown tool forwarded under `--audit-only`)
+  gets no record and is still forwarded. `callRecord`, `appendCallRecord` and `amepToolDigest` are exported; the last gives the
   digests in the form an AMEP interpretation record carries (`x-mcp-tool-set-digest`: the per-tool values as in the
   vectors' `perTool` rows, `{hex}` or `{error}`, extras `null` when absent), so a later dispute can check
   which definition the host relied on against a HISTOR label. Contributed by Staford Titus Selvaraj.
