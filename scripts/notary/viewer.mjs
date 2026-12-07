@@ -21,11 +21,24 @@ canvas.setAttribute('aria-label',copy.rotate);
 $('lang').setAttribute('aria-label',copy.language);
 $('lang').value=lang;
 label.textContent=copy.loading;
-document.querySelectorAll('a[href="/"]').forEach(el=>{el.href='/?lang='+lang;});
+// Locale → constant path only. Never concatenate DOM/query text into href (CodeQL js/xss-through-dom).
+function notaryHome(code){
+  switch(code){
+    case 'ru': return '/?lang=ru';
+    case 'es': return '/?lang=es';
+    case 'fr': return '/?lang=fr';
+    case 'zh': return '/?lang=zh';
+    default: return '/?lang=en';
+  }
+}
+document.querySelectorAll('a[href="/"]').forEach(el=>{el.href=notaryHome(lang);});
 $('lang').onchange=e=>{
   const selected=e.target.value;
+  if(!Object.hasOwn(locales,selected)) return;
   try { localStorage.setItem('warden-lang',selected); } catch {}
-  const url=new URL(location.href);url.searchParams.set('lang',selected);location.assign(url);
+  const url=new URL(location.href);
+  url.searchParams.set('lang',selected);
+  location.assign(url.pathname+url.search+url.hash);
 };
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 let audio;
