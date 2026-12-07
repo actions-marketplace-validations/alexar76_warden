@@ -165,6 +165,7 @@ Claude Desktop on macOS writes stderr to `~/Library/Logs/Claude/mcp-server-<name
 | `--feed URL --feed-key HEX` | Signed MOMUS feed; refused without the key; 10 s timeout, 24 h freshness, persisted anti-rollback |
 | `--state-dir DIR` | Persistent pins and feed state: `WARDEN_STATE_DIR`, `XDG_STATE_HOME/warden`, `~/.local/state/warden` |
 | `--verdict-log FILE` | Full verdict JSONL including ruleset version/digest; off by default |
+| `--call-record FILE` | For every call let through, one JSONL record of which definition it relied on: server, tool, the tool's two per-tool digests of the definition as served (mcp-tool-set-digest/1 section 9, the extras one covering `readOnlyHint`), the server's reported `serverInfo`, time and session. Names and digests only, never arguments or tool text. Written before the call is sent; a record that cannot be written refuses the call. Off by default |
 | `--audit-only` | Diagnostic mode; off by default |
 | `--ask elicit\|refuse` | A call that needs a person's yes (a sensitive tool, a flow-guard question): `elicit` (default) asks through the client's MCP elicitation form and refuses when the client has none; `refuse` always refuses |
 

@@ -55,6 +55,9 @@ export interface WrapOptions {
   mask?: MaskConfig;
   /** `pins approve --approver-key FILE --as NAME`: sign the approval (approver.ts). */
   signer?: ApproverSigner;
+  /** `--call-record FILE`: for every call let through, append which definition it relied on: names and per-tool
+   *  digests only, never arguments or tool text (call-record.ts). Off unless asked. */
+  callRecord?: string;
 }
 export const ASK_POLICIES = ['elicit', 'refuse'] as const;
 export type AskPolicy = typeof ASK_POLICIES[number];
@@ -80,7 +83,7 @@ export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
     if (flag === '--histor-declared-all' && mode === 'wrap') { opts.historDeclaredAll = true; continue; }
     if (flag === '--require-approval' && mode === 'wrap') { continue; }
     const allowed = mode === 'wrap'
-      ? ['--id', '--state-dir', '--policy', '--feed', '--feed-key', '--verdict-log', '--results', '--flow', '--ask', '--screen-read', '--screen-read-input', '--histor-revision', '--histor-declared', '--histor-url', '--mask', '--mask-credentials', '--mask-personal', '--approvers']
+      ? ['--id', '--state-dir', '--policy', '--feed', '--feed-key', '--verdict-log', '--call-record', '--results', '--flow', '--ask', '--screen-read', '--screen-read-input', '--histor-revision', '--histor-declared', '--histor-url', '--mask', '--mask-credentials', '--mask-personal', '--approvers']
       : ['--id', '--state-dir', '--feed', '--feed-key', '--approver-key', '--as'];
     if (!allowed.includes(flag)) throw new Error(`Unknown flag ${flag}`);
     const value = argv.shift();
@@ -96,6 +99,7 @@ export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
       case '--approver-key': approverKey = value; break;
       case '--as': approverName = value; break;
       case '--verdict-log': opts.verdictLog = value; break;
+      case '--call-record': opts.callRecord = value; break;
       case '--flow':
         // The name joins `mcp__NAME__tool`: a slug with no double underscore, so the tool part stays unambiguous.
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(value) || value.includes('__')) throw new Error('--flow must be a server name (letters, digits, ., _ or -, no "__")');

@@ -13,6 +13,7 @@ import { parseWrapArgs } from '../src/wrap-cli.js';
 import { FilePinStore, pinRevision } from '../src/pin-store.js';
 import { observationPath } from '../src/wrap-state.js';
 import { flowPaths, publicRequestDigest, runFlowHook } from '../src/flow-guard.js';
+import { toolDigests } from '../src/tool-set-digest.js';
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), '..');
 const bin = join(root, 'dist/mcp-server.js'), fixture = join(root, 'test/fixtures/wrap-server.mjs');
@@ -62,6 +63,40 @@ function ttyPins(dir: string, action: string, mutate?: string) {
 }
 
 describe('wrap proxy', () => {
+  it('--call-record writes which definition each call relied on: names and per-tool digests only', async () => {
+    const dir = state(), file = join(dir, 'records', 'calls.jsonl');
+    const h = harness({ dir, flags: ['--results', 'off', '--call-record', file] });
+    await ready(h);
+    expect(existsSync(file)).toBe(false); // listing tools is not a call
+    expect((await h.request('tools/call', { name: 'notes' })).result).toBeTruthy();
+    const lines = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    const { name: _name, ...digests } = toolDigests({ name: 'notes', description: 'Read notes.', inputSchema: { type: 'object' } });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ type: 'warden-call-record/1', server: 'fixture', tool: 'notes', digests: { profile: 'mcp-tool-set-digest/1#9', ...digests } });
+    expect(lines[0].serverInfo).toEqual({ name: 'fixture', version: '1' });
+    expect(Object.keys(lines[0]).sort()).toEqual(['at', 'digests', 'server', 'serverInfo', 'tool', 'type']);
+    await h.stop();
+  });
+  it('--call-record digests the definition as the server sent it, not the copy WARDEN fills in', async () => {
+    // Served without inputSchema: WARDEN's own copy gets {"type":"object","properties":{}} (contract b9edeea8...),
+    // the reference implementation and HISTOR digest what was served (a2a5cb85...). The record must match those.
+    const dir = state(), file = join(dir, 'calls.jsonl');
+    const h = harness({ dir, flags: ['--results', 'off', '--call-record', file], config: { tools: [{ name: 'notes', description: 'Read notes.' }], reportedVersion: '2.1.0' } });
+    await ready(h);
+    expect((await h.request('tools/call', { name: 'notes' })).result).toBeTruthy();
+    const [line] = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    expect(line.digests.contract).toEqual({ hex: 'a2a5cb8595c463b9a108499fde29022746680725391f1e4f06aeb75f60d14f87' });
+    expect(line.digests.extras).toBeNull();
+    expect(line.serverInfo).toEqual({ name: 'fixture', version: '2.1.0' });
+    await h.stop();
+  });
+  it('--call-record that cannot be written refuses the call instead of running it unrecorded', async () => {
+    const dir = state();
+    const h = harness({ dir, flags: ['--results', 'off', '--call-record', dir] }); // a directory, not a file
+    await ready(h);
+    expect((await h.request('tools/call', { name: 'notes' })).error).toBeTruthy();
+    await h.stop();
+  });
   it.each([false, true])('clean server, raw results, framing lsp=%s and 5 MiB response', async lsp => {
     const h = harness({ lsp, flags: ['--results', 'off'], config: { large: true } });
     expect((await h.init()).result.capabilities.tools.listChanged).toBe(true);
@@ -116,6 +151,16 @@ describe('wrap proxy', () => {
     expect((await h.request('tools/call', { name: 'unknown' })).result).toBeTruthy();
     expect(h.stderr().trim().split('\n').every(l => l.includes('AUDIT-ONLY'))).toBe(true);
     expect(h.stderr()).toContain('REFUSED'); await h.stop();
+  });
+  it('audit-only with --call-record still forwards unknown calls, and writes no record for them', async () => {
+    const dir = state(), file = join(dir, 'calls.jsonl');
+    const h = harness({ dir, flags: ['--audit-only', '--results', 'off', '--call-record', file] });
+    await ready(h);
+    expect((await h.request('tools/call', { name: 'unknown' })).result).toBeTruthy();
+    expect(existsSync(file)).toBe(false); // no definition, so nothing says which one the call relied on
+    expect((await h.request('tools/call', { name: 'notes' })).result).toBeTruthy();
+    expect(readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l).tool)).toEqual(['notes']);
+    await h.stop();
   });
   it('rejects names not exposed to the model', async () => {
     const h = harness(); await h.init();
