@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Docs: the lock's `mtlDigest` is the digest other locks keep.** `docs/scan.md` and its four translations now say
+  that a server's `mtlDigest` in `warden.lock.json` is the mcp-tool-set-digest/1 contract digest, the value HISTOR
+  records and the one a CrawlCheck lockfile stores as `tool_set_digest.contract.digest`. The two locks can be checked
+  against each other without conversion. Compared on live servers on 2 and 9 December 2026. No code change.
+
 ## 0.43.0 — 2026-12-08 (which definition a call relied on; digests of the list as sent)
 
 - **`warden wrap --call-record FILE`: which definition a call relied on.** Opt-in. For every call the wrapper lets

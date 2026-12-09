@@ -77,6 +77,8 @@ git add .mcp.json warden.lock.json
 
 Lock entries no config starts are listed, and pruned on the next update.
 
+A server's entry also carries `mtlDigest`: the [MTL/1](https://github.com/alexar76/awr) digest of its tool set, which is the contract digest of [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) and the value HISTOR records for the server. A [CrawlCheck lockfile](https://crawlcheck.io/spec/mcp-lockfile) stores the same value as `tool_set_digest.contract.digest` (`jcs_v1.tools_sha256`). So a team that keeps one of the two locks can check it against the other, or against HISTOR, without converting anything. Compared on live servers on 2 and 9 December 2026: the two locks held the same digest for every server both had read.
+
 ## GitHub Action
 
 ```yaml

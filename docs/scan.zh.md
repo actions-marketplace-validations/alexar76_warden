@@ -77,6 +77,8 @@ git add .mcp.json warden.lock.json
 
 没有任何配置启动的 lock 条目会被列出，并在下次更新时删除。
 
+服务器的条目还带有 `mtlDigest`：其工具集的 [MTL/1](https://github.com/alexar76/awr) 摘要，也就是 [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) 的 contract 摘要，与 HISTOR 为该服务器记录的值相同。[CrawlCheck 的 lockfile](https://crawlcheck.io/spec/mcp-lockfile) 把同一个值存为 `tool_set_digest.contract.digest`（`jcs_v1.tools_sha256`）。因此，维护其中一个 lock 的团队可以直接拿它与另一个 lock 或 HISTOR 核对，无需任何转换。2026 年 12 月 2 日和 9 日在线上服务器上比对过：对两者都读到的每个服务器，两个 lock 中的摘要相同。
+
 ## GitHub Action
 
 ```yaml

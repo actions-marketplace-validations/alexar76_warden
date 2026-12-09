@@ -77,6 +77,8 @@ git add .mcp.json warden.lock.json
 
 Les entrées du lock qu’aucune configuration ne démarre sont listées, puis supprimées à la mise à jour suivante.
 
+L’entrée d’un serveur porte aussi `mtlDigest` : le condensé [MTL/1](https://github.com/alexar76/awr) de son ensemble d’outils, c’est-à-dire le condensé de contrat de [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) et la valeur que HISTOR enregistre pour le serveur. Un [lockfile CrawlCheck](https://crawlcheck.io/spec/mcp-lockfile) conserve la même valeur sous `tool_set_digest.contract.digest` (`jcs_v1.tools_sha256`). Une équipe qui tient l’un des deux locks peut donc le vérifier avec l’autre, ou avec HISTOR, sans rien convertir. Comparé sur des serveurs en service les 2 et 9 décembre 2026 : les deux locks contenaient le même condensé pour chaque serveur que les deux avaient lu.
+
 ## GitHub Action
 
 ```yaml
