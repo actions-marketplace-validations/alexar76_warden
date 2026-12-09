@@ -4,11 +4,11 @@
 **Vérifiez tous les serveurs MCP de votre machine.** Pas de compte, pas de clé d’API, pas de modèle. Le seul trafic réseau va vers les serveurs de votre configuration.
 
 ```bash
-npx -y @aimarket/warden@0.42.1 scan
+npx -y @aimarket/warden@0.43.0 scan
 ```
 
 ```text
-WARDEN scan 0.42.1 · ruleset 25 sha256-Zopy0S98Rea7… · malware list 2026-11-17 · block at high
+WARDEN scan 0.43.0 · ruleset 25 sha256-7cAXZ4Sst+iI… · malware list 2026-11-17 · block at high
   read .mcp.json (claude-code, 3 servers)
 
   ✓ allow   notes       claude-code    1 tool · score 0.90
@@ -100,7 +100,7 @@ placer devant votre propre hôte MCP sans adopter d'agent.
 ## Analyser tous les serveurs que démarrent vos clients
 
 ```bash
-npx -y @aimarket/warden@0.42.1 scan
+npx -y @aimarket/warden@0.43.0 scan
 ```
 
 Lit les configurations MCP de Claude Code, Claude Desktop, Cursor, VS Code et Windsurf, se connecte à chaque serveur qu’elles démarrent et vérifie les définitions d’outils avant qu’un modèle ne les voie. Affiche un tableau, du JSON, du SARIF ou du Markdown, et sort avec 1 quand un serveur est bloqué ; `--no-launch` ne démarre rien. Dans un dépôt, `warden.lock.json` transforme un changement de définitions en diff relisible, et la CI échoue sur un serveur nouveau ou modifié. Existe aussi en GitHub Action (`uses: alexar76/warden@v0.40.0`), en hooks pre-commit et en plugin Claude Code (`/plugin marketplace add alexar76/warden`). `--histor` demande au journal public HISTOR si un serveur vous sert ce qu’il sert à tout le monde ; pour un serveur distant il envoie l’endpoint et un condensé, pour un serveur stdio lancé depuis npm ou PyPI le nom du paquet (`npm:<nom>`, `pypi:<nom>`, qu’HISTOR exécute dans un bac à sable gVisor) et un condensé — jamais le texte des outils. Un classificateur optionnel (`--classifier-url`, `--classifier-model`) ajoute la lecture d'un modèle que vous choisissez, local ou hébergé, pour ce qu'aucune règle ne nomme. Voir le [guide de scan](docs/scan.fr.md). Comment il se compare à deux autres scanners sur les mêmes serveurs : [comparaison de scanners](docs/scanner-comparison.fr.md).
@@ -110,14 +110,14 @@ Lit les configurations MCP de Claude Code, Claude Desktop, Cursor, VS Code et Wi
 `package-lock.json` consigne les paquets que vous installez. `warden.lock.json` consigne ce que vos serveurs MCP disent à votre modèle : le nom, la description et le schéma de chaque outil, tels que vous les avez relus.
 
 ```bash
-npx -y @aimarket/warden@0.42.1 scan --project --lock warden.lock.json --update-lock   # l’écrire, après avoir lu les définitions
+npx -y @aimarket/warden@0.43.0 scan --project --lock warden.lock.json --update-lock   # l’écrire, après avoir lu les définitions
 git add warden.lock.json
-npx -y @aimarket/warden@0.42.1 scan --project --lock warden.lock.json                 # code 1 : un serveur est nouveau, démarre autrement ou liste d’autres outils
+npx -y @aimarket/warden@0.43.0 scan --project --lock warden.lock.json                 # code 1 : un serveur est nouveau, démarre autrement ou liste d’autres outils
 ```
 
 En CI, la GitHub Action exécute la seconde commande à chaque pull request et, de façon planifiée, signale qu’un serveur a changé en amont ([le fichier lock](docs/scan.fr.md) · [pour les équipes](docs/teams.md)). Chaque entrée contient aussi le digest de contrat de `mcp-tool-set-digest/1`, que d’autres outils calculent de la même façon : ce que vous avez verrouillé peut être comparé à un registre public comme HISTOR sans envoyer de texte d’outil. La bibliothèque exporte les mêmes digests et les digests par outil de sa section 9 (`toolDigests`, `perToolDigests`) : deux par outil, l’un pour sa description et ses schémas, l’autre pour ses annotations comme `readOnlyHint`, si bien que l’enregistrement d’une décision peut dire sur quelle définition il s’est appuyé, indication (hint) comprise. Une passerelle ou un client qui parle l’extension d’intercepteurs de MCP peut poser la même question à chaque `tools/list` : [`warden-mcp interceptor`](docs/interceptor.md) (expérimental).
 
-**Pour l’éditeur d’un serveur.** Si votre serveur liste d’autres outils là où est installé ce que le bac à sable d’HISTOR n’a pas — le runner d’un lanceur, un par système —, `npx -y @aimarket/warden@0.42.1 declare --out mcp-tool-sets.json -- <votre serveur>` écrit ces ensembles dans un fichier que vous publiez sur votre propre domaine, et ceux qui les reçoivent voient la déclaration de l’éditeur au lieu d’un ensemble inconnu. Voir le [guide de scan](docs/scan.fr.md).
+**Pour l’éditeur d’un serveur.** Si votre serveur liste d’autres outils là où est installé ce que le bac à sable d’HISTOR n’a pas — le runner d’un lanceur, un par système —, `npx -y @aimarket/warden@0.43.0 declare --out mcp-tool-sets.json -- <votre serveur>` écrit ces ensembles dans un fichier que vous publiez sur votre propre domaine, et ceux qui les reçoivent voient la déclaration de l’éditeur au lieu d’un ensemble inconnu. Voir le [guide de scan](docs/scan.fr.md).
 
 ## Protéger Claude Desktop ou Cursor avec un wrapper
 
@@ -128,14 +128,14 @@ En CI, la GitHub Action exécute la seconde commande à chaque pull request et, 
   "mcpServers": {
     "filesystem": {
       "command": "npx",
-      "args": ["-y", "@aimarket/warden@0.42.1", "wrap", "--id", "filesystem", "--",
+      "args": ["-y", "@aimarket/warden@0.43.0", "wrap", "--id", "filesystem", "--",
                "npx", "-y", "@modelcontextprotocol/server-filesystem", "/Users/me/docs"]
     }
   }
 }
 ```
 
-Spécifiez toujours `--id` : sans cet identifiant, modifier les arguments crée une nouvelle identité et un premier contact. Un ID stable transforme un changement de commande ou de chemin en `SERVER_IDENTITY_DRIFT`. Le processus enfant hérite de l’environnement, exclu de l’identité. `npm install -g @aimarket/warden@0.42.1` puis `warden-mcp` évitent les démarrages à froid répétés de `npx`.
+Spécifiez toujours `--id` : sans cet identifiant, modifier les arguments crée une nouvelle identité et un premier contact. Un ID stable transforme un changement de commande ou de chemin en `SERVER_IDENTITY_DRIFT`. Le processus enfant hérite de l’environnement, exclu de l’identité. `npm install -g @aimarket/warden@0.43.0` puis `warden-mcp` évitent les démarrages à froid répétés de `npx`.
 
 **Outils sensibles.** `sensitiveToolPatterns` dans un fichier de politique (`--policy policy.json` avec `{"sensitiveToolPatterns": ["*delete*", "*transfer*"]}`, motifs `*` insensibles à la casse) fait attendre une personne à chaque appel d’un outil correspondant : `wrap` demande par le formulaire du client lui-même (elicitation MCP), avec l’outil, le serveur et les arguments, et seule une réponse acceptée, case cochée, laisse passer cet appel-là. La case est décochée au départ : un client qui accepte les formulaires avec leurs valeurs par défaut n’approuve rien. Un client sans formulaire d’elicitation reçoit un refus et le serveur ne reçoit jamais l’appel ; `--ask refuse` refuse sans demander. Si le client annule l’appel pendant que la personne décide, ou si les définitions changent entre-temps, il n’est pas envoyé. Avant 0.20.0, `wrap` acceptait ces motifs sans les appliquer. Avec `--flow`, un envoi pour lequel la garde de flux demanderait est demandé de la même façon.
 
@@ -157,6 +157,7 @@ Claude Desktop sur macOS : `~/Library/Logs/Claude/mcp-server-<nom>.log`. Cursor 
 | `--feed URL --feed-key HEX` | Flux MOMUS signé ; refus sans clé ; délai 10 s, fraîcheur 24 h, protection persistante contre le retour arrière |
 | `--state-dir DIR` | Empreintes et état du flux persistants: `WARDEN_STATE_DIR`, `XDG_STATE_HOME/warden`, `~/.local/state/warden` |
 | `--verdict-log FILE` | Verdicts JSONL complets avec version/digest ; désactivé par défaut |
+| `--call-record FILE` | Pour chaque appel autorisé, un enregistrement JSONL de la définition sur laquelle il s'appuyait : serveur, outil, les deux digests par outil de la définition telle que le serveur l'a envoyée (mcp-tool-set-digest/1, section 9 ; celui des extras couvre `readOnlyHint`), le `serverInfo` du serveur, l'heure et la session. Noms et digests uniquement, jamais d'arguments ni de texte d'outil. Écrit avant l'envoi de l'appel ; un enregistrement impossible à écrire fait refuser l'appel. Chaque enregistrement correspond à la [section 4.1 du binding MCP d'AMEP](https://github.com/stafordtituss/amep/blob/347ee45b704c4dba3c11029d7401afff753c3174/spec/bindings/mcp.md#41-the-definition-an-interpretation-relied-on) : `amepToolDigest(record)` donne le membre `x-mcp-tool-set-digest`. Désactivé par défaut |
 | `--audit-only` | Mode diagnostic ; désactivé par défaut |
 | `--ask elicit\|refuse` | Un appel qui demande le oui d’une personne (outil sensible, question de la garde de flux) : `elicit` (par défaut) demande via le formulaire d’elicitation MCP du client et refuse s’il n’en a pas ; `refuse` refuse toujours |
 
@@ -192,7 +193,7 @@ navigateur, application de bureau, Qwen et MiniMax via OpenRouter) : tous les sc
 
 Depuis la 0.31.0, une seule commande place WARDEN devant un OpenWebUI déjà en service : elle fait passer
 les connexions des serveurs d’outils par la passerelle, installe le Filter et vérifie le résultat :
-`npx -y @aimarket/warden@0.42.1 openwebui setup --url http://localhost:3000 --email admin@example.com`
+`npx -y @aimarket/warden@0.43.0 openwebui setup --url http://localhost:3000 --email admin@example.com`
 ([détails](docs/openwebui.fr.md#installation-en-une-commande)).
 
 ## Lancer comme serveur MCP (stdio)

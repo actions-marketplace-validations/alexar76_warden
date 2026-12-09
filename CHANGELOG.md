@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.43.0 — 2026-12-08 (which definition a call relied on; digests of the list as sent)
+
 - **`warden wrap --call-record FILE`: which definition a call relied on.** Opt-in. For every call the wrapper lets
   through, one JSON line (`warden-call-record/1`): the server, the tool, the tool's two per-tool digests from
   `toolDigests` (contract and extras, so a flipped `readOnlyHint` shows), the server's reported `serverInfo`, the time
@@ -11,7 +13,7 @@
   gets no record and is still forwarded. `callRecord`, `appendCallRecord` and `amepToolDigest` are exported; the last gives the
   digests in the form an AMEP interpretation record carries (`x-mcp-tool-set-digest`: the per-tool values as in the
   vectors' `perTool` rows, `{hex}` or `{error}`, extras `null` when absent), so a later dispute can check
-  which definition the host relied on against a HISTOR label. Contributed by Staford Titus Selvaraj.
+  which definition the host relied on against a HISTOR label. Contributed by Staford Titus Selvaraj. The README points each record to [Section 4.1 of AMEP's MCP binding](https://github.com/stafordtituss/amep/blob/347ee45b704c4dba3c11029d7401afff753c3174/spec/bindings/mcp.md#41-the-definition-an-interpretation-relied-on), which maps its fields onto an interpretation.
 - **Fix: `scan` and `declare` digest the tool list as the server sent it.** The client fills in a missing
   `inputSchema` (`{"type": "object", "properties": {}}`) so every gate reads one shape, and the MTL/1 digest was
   computed after that. For a server with a tool that omits `inputSchema` (MCP requires it; some servers leave it
@@ -26,7 +28,7 @@
   carries none): a hint that flips moves only the extras digest. `perToolDigests(tools)` gives every tool's row in the
   specification's order (two tools sharing a name keep a row each), and `perToolExtras(tools)` is the companion of
   `perToolContract`. The digest functions (`contractDigest`, `extrasDigest`, the per-tool ones, `sameDigest`) are now
-  exported from the package. Checked against the 93 vectors of the specification, whose `perTool` lists come from
+  exported from the package. Checked against the 94 vectors of the specification, whose `perTool` lists come from
   its three reference implementations. For a record of which definition, hint included, a decision relied on (AMEP's
   interpretation record).
 - **`warden scan --histor-contribute`: an opt-in count that makes split views visible.** With the flag, the HISTOR

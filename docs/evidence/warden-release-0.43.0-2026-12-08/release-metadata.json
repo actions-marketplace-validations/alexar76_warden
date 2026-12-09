@@ -1,0 +1,20 @@
+{
+  "id": "@aimarket/warden@0.43.0",
+  "file": "aimarket-warden-0.43.0.tgz",
+  "sha256": "c81a12dd54880e5d9c1ccb1582debcaa608a29e074d928cd36dcf76329b9a7a4",
+  "shasum": "d0b3c7151364ff18fce2943f4fb9642a44066df4",
+  "integrity": "sha512-bKz7dtTu3iN7lTCxJfwZ+Y2aI26BEXEFX8YE1OJeggt8HNN8zeKmXSydUnOieRIlm71tGLOK8sse1S+RFOkV5A==",
+  "buildDigest": "2862ad0fad7feb4f29d087c2f2159e25d64d37efcc74a0023a01cc65e130efa6",
+  "entryCount": 539,
+  "sourceCommit": "e99f803240820a74a328d2adf6835e499e1d68fc",
+  "verification": {
+    "build": "git archive e99f80324 warden; npm ci; npm run build; tsc --noEmit; vitest; red team; npm pack (Node, macOS, 2026-12-08)",
+    "testFilesPassed": 100,
+    "testsPassed": 2614,
+    "redTeam": "0 of 28 attacks delivered, 0 of 4 field regressions",
+    "consumer": "npm install of the tarball into an empty project: warden-mcp scan --project on examples/scan-demo gives the README output (ruleset 25 sha256-7cAXZ4Sst+iI...); exports amepToolDigest, callRecord, appendCallRecord, toolDigests, perToolDigests, hintsMovedAlone",
+    "buildDigestFromTarball": "same as from the clean build",
+    "momus": "not run for this build",
+    "npm": "not published yet: needs a login with rights on @aimarket"
+  }
+}
