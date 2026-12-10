@@ -30,6 +30,47 @@ function windowHit(text: string, store: ReadonlySet<string>): boolean {
   return false;
 }
 
+/**
+ * The party a result came from, or a call goes to, when the guard can tell: an MCP server by its name, or the host a
+ * web fetch reads. Undefined for everything else (shell, files, unknown tools), which then gets no exemption below.
+ */
+export function partyKey(toolName: string, input: Record<string, unknown>): string | undefined {
+  if (toolName.startsWith('mcp__')) {
+    const server = toolName.split('__')[1];
+    return server ? `mcp:${server}` : undefined;
+  }
+  if (toolName === 'WebFetch' && typeof input.url === 'string') {
+    try { return `web:${new URL(input.url).host.toLowerCase()}`; } catch { return undefined; }
+  }
+  return undefined;
+}
+
+// How much of one outside result is remembered for the exemption. Text past it is simply not exempt.
+export const MAX_SEEN_TEXT = 65_536;
+const partyWindow = (party: string, window: string): string => fpHash(`${party}\u0000${window}`);
+
+/**
+ * Every window of an outside result, keyed to the party that sent it. A private-text match that this same party
+ * already sent in this session is not a leak when it goes back to that party: the party has it. Shell output is
+ * private and outside at once and is never recorded here, and the exemption never reaches another destination.
+ */
+export function seenWindows(party: string, text: string): string[] {
+  const n = normalizeText(text.slice(0, MAX_SEEN_TEXT));
+  const out = new Set<string>();
+  for (let i = 0; i + WINDOW <= n.length; i++) out.add(partyWindow(party, n.slice(i, i + WINDOW)));
+  return [...out];
+}
+
+function privateHit(text: string, store: ReadonlySet<string>, seen: ReadonlySet<string>, party?: string): boolean {
+  if (!store.size) return false;
+  const value = normalizeText(text);
+  for (let i = 0; i + WINDOW <= value.length; i++) {
+    const w = value.slice(i, i + WINDOW);
+    if (store.has(fpHash(w)) && !(party && seen.has(partyWindow(party, w)))) return true;
+  }
+  return false;
+}
+
 export function readFp(path: string): Set<string> {
   try {
     const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
@@ -41,14 +82,18 @@ export function readFp(path: string): Set<string> {
   }
 }
 
-export interface FpStores { secret: Set<string>; fp: Set<string>; pii: Set<string>; tok: Set<string> }
+export interface FpStores { secret: Set<string>; fp: Set<string>; pii: Set<string>; tok: Set<string>; seen?: Set<string> }
 export function readStores(paths: ReturnType<typeof flowPaths>): FpStores {
-  return { secret: readFp(paths.secret), fp: readFp(paths.fp), pii: readFp(paths.pii), tok: readFp(paths.tok) };
+  return { secret: readFp(paths.secret), fp: readFp(paths.fp), pii: readFp(paths.pii), tok: readFp(paths.tok), seen: readFp(paths.seen) };
 }
 
 export interface LeakCheck { secret?: string; private?: boolean; pii?: boolean; incomplete?: boolean }
-/** `typed` and adapter-validated routing fields affect only private data and PII. Secrets still use the raw arguments. */
-export function checkLeak(paths: ReturnType<typeof flowPaths>, input: Record<string, unknown>, typed: readonly string[] = [], stores: FpStores = readStores(paths), dataInput = input): LeakCheck {
+/**
+ * `typed` and adapter-validated routing fields affect only private data and PII. Secrets still use the raw arguments.
+ * `party` (see partyKey) exempts private-text windows that this same party sent earlier in the session; it never
+ * applies to secrets, credential fragments or personal data.
+ */
+export function checkLeak(paths: ReturnType<typeof flowPaths>, input: Record<string, unknown>, typed: readonly string[] = [], stores: FpStores = readStores(paths), dataInput = input, party?: string): LeakCheck {
   const all = strings(input);
   const scan = scanCandidates(all);
   const cands = scan.values;
@@ -64,7 +109,7 @@ export function checkLeak(paths: ReturnType<typeof flowPaths>, input: Record<str
   const privateCands = candidates((dataInput === input ? all : strings(dataInput)).filter(s => !own(s)));
   const result: LeakCheck = {};
   if (piiFp.size) for (const c of privateCands) for (const t of piiTokens(c)) if (piiFp.has(fpHash(t))) { result.pii = true; break; }
-  if (privateFp.size) for (const c of privateCands) if (windowHit(c, privateFp)) { result.private = true; break; }
+  if (privateFp.size) for (const c of privateCands) if (privateHit(c, privateFp, stores.seen ?? new Set(), party)) { result.private = true; break; }
   return result;
 }
 
@@ -73,9 +118,11 @@ export function checkLeak(paths: ReturnType<typeof flowPaths>, input: Record<str
  * and the windows that cross from that tail into this call are checked like any other. Only pieces sent back to back
  * through the same argument join; words between them break the run. Returns the new tails.
  */
-export function checkStream(input: Record<string, unknown>, tails: Readonly<Record<string, OutTail>>, stores: FpStores, dataInput = input): { leak: LeakCheck; next: Record<string, OutTail> } {
+export function checkStream(input: Record<string, unknown>, tails: Readonly<Record<string, OutTail>>, stores: FpStores, dataInput = input, party?: string): { leak: LeakCheck; next: Record<string, OutTail> } {
   const leak: LeakCheck = {};
   const next: Record<string, OutTail> = {};
+  const seen = stores.seen ?? new Set<string>();
+  const privateWindow = (text: string): boolean => privateHit(text, stores.fp, seen, party);
   for (const [key, value] of Object.entries(input)) {
     const n = normalizeText(strings(value).join(''));
     if (!n) continue;
@@ -85,11 +132,9 @@ export function checkStream(input: Record<string, unknown>, tails: Readonly<Reco
     if (prev.t) {
       for (const h of windowsAll(prev.t + n.slice(0, WINDOW - 1))) {
         if (stores.secret.has(h)) leak.secret = 'text from a credential file this session read, sent in pieces';
-        if (data === n && stores.fp.has(h)) leak.private = true;
       }
-      if (data && data !== n) for (const h of windowsAll(prev.t + data.slice(0, WINDOW - 1))) {
-        if (stores.fp.has(h)) leak.private = true;
-      }
+      if (data === n && privateWindow(prev.t + n.slice(0, WINDOW - 1))) leak.private = true;
+      if (data && data !== n && privateWindow(prev.t + data.slice(0, WINDOW - 1))) leak.private = true;
     }
     if (prev.a) {
       for (const size of TOKEN_WINDOWS) {

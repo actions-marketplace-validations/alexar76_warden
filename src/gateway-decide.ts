@@ -373,7 +373,9 @@ export class Decider {
       if (e instanceof GatewayError) throw e;
       const reason = e instanceof FlowPolicyError ? 'policy_error' : 'guard_error';
       if (session) this.note(session, who, { tool: safeToolName(name), decision: 'deny', reason, resolution: 'guard_error' });
-      return { decision: 'deny', reason, mode: detail.mode ?? 'unavailable', message: `WARDEN flow guard could not check this call (${e instanceof Error ? e.message : String(e)}). Refused.` };
+      // Runtime errors may contain the arguments being checked. Return a fixed diagnostic for them.
+      const message = e instanceof FlowPolicyError ? e.message : 'WARDEN flow guard could not check this call. Refused (guard_error).';
+      return { decision: 'deny', reason, mode: detail.mode ?? 'unavailable', message };
     }
     const mode = detail.mode ?? 'unavailable';
     if (!d) {

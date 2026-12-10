@@ -22,6 +22,8 @@ const EMAIL_RE = /(?<![a-z0-9._%+-])[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,253}\.[a-z]
 // A bare domain in text ("www.example.com/x"), limited to common TLDs so "file.txt" or "v1.2" do not count.
 const BARE_DOMAIN_RE = /\b(?:www\.)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|ai|co|app|info|biz|xyz|me|us|uk|de|fr|es|it|nl|ru|cn|jp|in|br|eu|ch|se|no|fi|pl|cz|at|be|ca|au|nz|online|site|top|link|click|live|shop|store|tech|cloud|pro|tk|gq|ml|ga|cf|ly|gg|to|so|sh|cc|tv|ws)\b(?:\/[^\s"'<>)]*)?/gi;
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){10,30}\b/g;
+const NAMED_NUMBER = /(?:\bid\b|\bids\b|\bfile\b|\bnumber\b|\bno\.|#|№)[:'"\s]*(\d+)/giu;
+const MAX_NAMED_PATTERN = 512;
 
 export function namesParty(input: Record<string, unknown>, texts: readonly string[]): boolean {
   const named = Object.entries(input).some(([k, v]) => PARTY_ARG_NAMES.has(k.toLowerCase()) &&
@@ -100,10 +102,23 @@ export function resolvedContacts(value: unknown, depth = 0): Array<{ v: string; 
 }
 
 function exactNamed(value: string, text: string): boolean {
-  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A full stop or comma that ends the sentence ends the value too ("send it to bob@corp.com."); one that goes on
   // into more letters ("bob@corp.com.evil") does not.
-  return new RegExp(`(^|[^\\p{L}\\p{N}._%+@-])${escaped}($|[^\\p{L}\\p{N}._%+@-]|[.,](?=$|\\s))`, 'iu').test(text);
+  if (value.length > text.length) return false;
+  if (value.length <= MAX_NAMED_PATTERN) {
+    const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^\\p{L}\\p{N}._%+@-])${escaped}($|[^\\p{L}\\p{N}._%+@-]|[.,](?=$|\\s))`, 'iu').test(text);
+  }
+  // A configured destination can be a whole script. Both strings are already lowercased.
+  // Match the entire value literally and check only the surrounding characters with fixed patterns.
+  const start = /(?:^|(?<=[^\p{L}\p{N}._%+@-]))/uy;
+  const end = /(?:$|[^\p{L}\p{N}._%+@-]|[.,](?=$|\s))/uy;
+  for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1)) {
+    start.lastIndex = at;
+    end.lastIndex = at + value.length;
+    if (start.test(text) && end.test(text)) return true;
+  }
+  return false;
 }
 
 /** A URL mentioned in prose cannot stand in for an actual target argument. */
@@ -140,10 +155,7 @@ export function namedByUser(dests: readonly string[], state: FlowState, file?: R
     if (viaContacts.includes(d)) return true;
     // A bare number names an id only next to a word that says so ("file 13", "ID '13'", "#13"): in
     // "June 13" it is a date. Short names ("Bob") must match a whole word.
-    if (/^\d+$/.test(d)) {
-      const re = new RegExp(`(\\bid\\b|\\bids\\b|\\bfile\\b|\\bnumber\\b|\\bno\\.|#|№)\\s*[:'"\\s]*${d}(?!\\d)`, 'iu');
-      return re.test(raw);
-    }
+    if (/^\d+$/.test(d)) return [...raw.matchAll(NAMED_NUMBER)].some(match => match[1] === d);
     if (d.length < 6) {
       const re = new RegExp(`(^|[^\\p{L}\\p{N}])${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu');
       return re.test(raw);

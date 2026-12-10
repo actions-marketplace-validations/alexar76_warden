@@ -12,7 +12,7 @@ import { piiTokens, secretPattern } from './flow-guard-fingerprints.js';
 import { candidates } from './flow-guard-decode.js';
 import { checkFragments } from './flow-guard-fragments.js';
 import { issuerBinding, withoutBoundToken } from './flow-guard-issuer.js';
-import { checkLeak, checkStream, readFp, readStores } from './flow-guard-leak.js';
+import { checkLeak, checkStream, partyKey, readFp, readStores } from './flow-guard-leak.js';
 import type { FpStores } from './flow-guard-leak.js';
 import { log, readFlowState, safeToolName, updateFlowState } from './flow-guard-state.js';
 
@@ -153,8 +153,10 @@ function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, prese
   } else if (c.labels.has('outbound') || toolName.startsWith('mcp__') || ['WebFetch', 'WebSearch'].includes(toolName)) {
     const dataInput = terminalUser === undefined ? toolInput : terminalDataArguments(terminal, toolInput, terminalUser);
     const stores = readStores(paths);
-    const leak = checkLeak(paths, toolInput, state.intent, stores, dataInput);
-    const stream = checkStream(toolInput, state.tails ?? {}, stores, dataInput);
+    // Private text this same MCP server or web host sent earlier in the session may go back to it (flow-guard-leak.ts).
+    const party = partyKey(toolName, toolInput);
+    const leak = checkLeak(paths, toolInput, state.intent, stores, dataInput, party);
+    const stream = checkStream(toolInput, state.tails ?? {}, stores, dataInput, party);
     let credential = credentialSession(state, stores);
     leak.secret ||= stream.leak.secret;
     leak.private ||= stream.leak.private;
@@ -170,8 +172,8 @@ function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, prese
         const currentStores = readStores(paths);
         credential ||= credentialSession(current, currentStores);
         if (credential) current.credentialRead = true;
-        const currentLeak = checkLeak(paths, toolInput, current.intent, currentStores, dataInput);
-        const currentStream = checkStream(toolInput, current.tails ?? {}, currentStores, dataInput);
+        const currentLeak = checkLeak(paths, toolInput, current.intent, currentStores, dataInput, party);
+        const currentStream = checkStream(toolInput, current.tails ?? {}, currentStores, dataInput, party);
         leak.secret ||= currentLeak.secret || currentStream.leak.secret;
         leak.private ||= currentLeak.private || currentStream.leak.private;
         leak.pii ||= currentLeak.pii || currentStream.leak.pii;

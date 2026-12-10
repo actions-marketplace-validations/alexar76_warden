@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.43.1 — 2026-12-15 (Open Terminal commands and audit diagnostics)
+
+- WARDEN checks long multiline values in configured destination arguments with literal comparison. Open Terminal
+  commands keep their normal policy decision in `audit`, `ask` and `deny`.
+- Gateway check failures return a fixed `guard_error` diagnostic. An invalid policy or unreadable session state
+  continues to refuse the call, including in `audit`. Ordinary audit findings are reported as `wouldRefuse`.
+
+- **Flow guard: private text that a party sent may go back to it.** A private-text match no longer counts when the
+  same 20-character window came, earlier in the session, from the server or host the call goes to: an MCP server by
+  its name, or the host of a web fetch. The guard keeps keyed hashes of each outside result's windows (first 65,536
+  characters) in `<session>.seen.fp`. Secrets, credential fragments and personal data are never exempt, nothing is
+  exempt toward another destination, and results that are private and outside at once (shell output, servers you
+  label private) record nothing. Found in an unattended marketplace buyer agent on 2026-12-10: after it re-read its own
+  earlier reports, every purchase was refused as `private_text`, because the capability ids it sent back to the
+  marketplace were also in those reports. Red team 0 of 28 delivered, field regressions 0 of 4, unchanged.
 
 - **Docs: `scan --histor` is shown where people start.** The README (five languages) lists it among the ways to keep
   checking, next to the plugin, the lock file and `wrap`, and the GitHub Action example in `docs/scan*.md` sets

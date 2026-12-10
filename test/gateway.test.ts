@@ -8,7 +8,7 @@ import { createGateway, type Gateway } from '../src/gateway.js';
 import { parseGatewayConfig } from '../src/gateway-config.js';
 import { parseSse } from '../src/gateway-mcp.js';
 import { operationsOf } from '../src/gateway-openapi.js';
-import { flowPre, flowPost, flowPrompt } from '../src/flow-guard.js';
+import { flowPaths, flowPre, flowPost, flowPrompt } from '../src/flow-guard.js';
 
 const TOKEN = 'gateway-token-0123456789abcdef';
 const APPROVE = 'approve-token-0123456789abcdef';
@@ -190,6 +190,19 @@ describe('gateway: MCP over HTTP', () => {
     }
     writeFileSync(file, '{"mode":"deny"}');
     expect((await pre('chat')).body).toMatchObject({ decision: 'allow', mode: 'deny' });
+  });
+
+  it('reports an unreadable flow state during audit without exposing the underlying exception', async () => {
+    const { g, dir } = setup([], { requireAdapter: false }, { mode: 'audit' });
+    const base = await start(g);
+    const who = { chat_id: 'damaged-state', user_id: 'user' };
+    await v1(base, 'prompt', { ...who, prompt: 'Prepare a report' });
+    const paths = flowPaths(dir, g.decider.session({ chat: who.chat_id, user: who.user_id }));
+    writeFileSync(paths.state, '{');
+    const reply = await v1(base, 'pre', { ...who, server: 'local', tool_name: 'status', tool_input: {} });
+    expect(reply.body).toMatchObject({ decision: 'deny', reason: 'guard_error', mode: 'audit',
+      message: 'WARDEN flow guard could not check this call. Refused (guard_error).' });
+    expect(readFileSync(paths.log, 'utf8')).toContain('"reason":"guard_error"');
   });
   it('needs the bearer token; health is open and names the mode', async () => {
     const fake = await fakeMcp();
@@ -402,6 +415,22 @@ describe('gateway: flow guard and approval codes', () => {
       expect((await call('run_command', { command: 'pwd' })).body).toMatchObject({ decision: 'allow', resolution: 'approved' });
       expect((await call('run_command', { command: 'pwd' })).body.decision).toBe('ask');
     }
+  });
+
+  it.each(['audit', 'deny', 'ask'] as const)('applies the %s policy to a long Open Terminal command', async mode => {
+    const runCommand = 'mcp__owui__terminal:*:run_command';
+    const { g } = setup([], {}, { mode, labels: { [runCommand]: ['outbound', 'destructive'] },
+      destinationArgs: { [runCommand]: ['command'] } });
+    const base = await start(g);
+    const who = { chat_id: 'report-draft', user_id: 'user' };
+    await v1(base, 'prompt', { ...who, prompt: 'Prepare a weekly report' });
+    await v1(base, 'source', { ...who, kind: 'web_search', query: 'report format' });
+    const command = `printf '%s\\n' '${'Include a short note for each team.\n'.repeat(360)}'`;
+    const reply = await v1(base, 'pre', { ...who, server: 'builtin',
+      tool_name: 'terminal:0123456789abcdef01234567:run_command', tool_input: { command } });
+    expect(reply.status).toBe(200);
+    if (mode === 'audit') expect(reply.body).toMatchObject({ decision: 'allow', mode, wouldRefuse: 'unnamed_destination' });
+    else expect(reply.body).toMatchObject({ decision: mode, mode, reason: 'unnamed_destination' });
   });
 
   it.each(['audit', 'deny', 'ask'] as const)('keeps terminal diagnostics clean but treats document output as outside text in %s', async mode => {

@@ -11,7 +11,7 @@ import { MAX_SCREENS, screenCall, screenFromResult, screenSecretRead, screenServ
 import { MAX_RESOLVED, resolvedContacts } from './flow-guard-destinations.js';
 import { alnum, fingerprints, fpHash, piiTokens, secretValues, tokenFingerprints, withoutRecordIds } from './flow-guard-fingerprints.js';
 import { MAX_FRAGMENT_INDEX, fragmentFingerprints, fragmentKey } from './flow-guard-fragments.js';
-import { readFp } from './flow-guard-leak.js';
+import { partyKey, readFp, seenWindows } from './flow-guard-leak.js';
 import { EMPTY, appendFp, log, updateFlowState, warningSourceId } from './flow-guard-state.js';
 import { hintWindows, instructionText } from './flow-guard-answer.js';
 
@@ -76,6 +76,10 @@ export function flowPost(input: Record<string, unknown>, env: NodeJS.ProcessEnv 
       if (legacy || records.size > MAX_FRAGMENT_INDEX) f.full = true;
       s.fragments = f;
     }
+    // Outside text only (never a result that is also private, such as shell output): what this party sent may go
+    // back to the same party later without counting as a private-text leak (checkLeak's `party`).
+    const party = t.untrusted && !t.private && text ? partyKey(toolName, toolInput) : undefined;
+    if (party) appendFp(paths.seen, seenWindows(party, text));
     if (t.private) s.private.push({ tool: toolName, src: t.src.slice(0, 200), at, secret: c.secret });
     if (screenSecret) s.private.push({ tool: toolName, src: screenSecret, at, secret: true });
     if (screenControl || resultError && toolName.startsWith('mcp__')) {
