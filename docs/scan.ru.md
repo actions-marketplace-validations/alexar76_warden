@@ -95,6 +95,7 @@ jobs:
       - uses: alexar76/warden@v0.40.0
         with:
           upload-sarif: 'true'
+          histor: 'true'          # спросить HISTOR о каждом удалённом сервере: адрес и дайджест, текст инструментов — никогда
 ```
 
 По умолчанию Action читает файлы проекта, не запускает stdio-серверы (эту программу выбирает pull request), отказывает непубличным адресам, использует `warden.lock.json`, если он есть, пишет сводку задания и падает на заблокированном сервере. Входы: `config`, `working-directory`, `lock`, `launch-stdio`, `public-only`, `fail-on`, `histor`, `classifier-url`, `classifier-model`, `classifier-blocks`, `sarif`, `upload-sarif`, `version`. Выходы: `blocked`, `servers`, `sarif`. В боевых workflow закрепляйте Action по SHA коммита.

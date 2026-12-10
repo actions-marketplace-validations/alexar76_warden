@@ -95,6 +95,7 @@ jobs:
       - uses: alexar76/warden@v0.40.0
         with:
           upload-sarif: 'true'
+          histor: 'true'          # 就每个远程服务器询问 HISTOR：只发送端点和摘要，从不发送工具文本
 ```
 
 默认情况下，它读取项目文件，不启动 stdio 服务器（该程序由 pull request 决定），拒绝非公网地址，存在 `warden.lock.json` 时使用它，写入作业摘要，并在有服务器被阻止时失败。输入：`config`、`working-directory`、`lock`、`launch-stdio`、`public-only`、`fail-on`、`histor`、`classifier-url`、`classifier-model`、`classifier-blocks`、`sarif`、`upload-sarif`、`version`。输出：`blocked`、`servers`、`sarif`。在生产 workflow 中请按提交 SHA 固定该 Action。

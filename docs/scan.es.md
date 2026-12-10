@@ -95,6 +95,7 @@ jobs:
       - uses: alexar76/warden@v0.40.0
         with:
           upload-sarif: 'true'
+          histor: 'true'          # preguntar a HISTOR por cada servidor remoto: endpoint y digest, nunca el texto
 ```
 
 Por defecto lee los archivos del proyecto, no inicia servidores stdio (ese programa lo elige el pull request), rechaza direcciones no públicas, usa `warden.lock.json` si existe, escribe el resumen del job y falla ante un servidor bloqueado. Entradas: `config`, `working-directory`, `lock`, `launch-stdio`, `public-only`, `fail-on`, `histor`, `classifier-url`, `classifier-model`, `classifier-blocks`, `sarif`, `upload-sarif`, `version`. Salidas: `blocked`, `servers`, `sarif`. En workflows de producción, fija la acción por SHA de commit.

@@ -34,6 +34,7 @@ Against four other open-source scanners on the same servers, each in a gVisor co
 - **Claude Code:** `/plugin marketplace add alexar76/warden`, then `/plugin install warden@warden`. Every session starts with a scan, and calls to a blocked server are refused. [Plugin](claude-plugin/README.md)
 - **A repository:** commit `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`), and CI fails when a pull request adds a server or a server starts listing other tools. [Lock file](#a-lock-file-for-mcp-tools) · [for teams](docs/teams.md)
 - **Claude Desktop, Cursor and other clients:** start each server through `wrap`; changed tool definitions wait for your approval. [Wrapper](#protect-claude-desktop-or-cursor-with-one-wrapper)
+- **Is a server serving you what it serves everyone?** `scan --histor` asks the public HISTOR log about each remote server and each stdio server started from npm or PyPI. It sends the endpoint or the package name and a digest, never tool text, and reports a tool set HISTOR has never seen. [HISTOR in the scan guide](docs/scan.md)
 <!-- /warden-keep -->
 
 <!-- star-line -->

@@ -30,6 +30,7 @@ Face à quatre autres scanners open source sur les mêmes serveurs, chacun dans 
 - **Claude Code :** `/plugin marketplace add alexar76/warden`, puis `/plugin install warden@warden`. Chaque session commence par un scan, et les appels vers un serveur bloqué sont refusés. [Plugin](claude-plugin/README.md)
 - **Un dépôt :** committez `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`) ; la CI échoue quand une pull request ajoute un serveur ou qu'un serveur se met à lister d'autres outils. [Fichier lock](#un-fichier-lock-pour-les-outils-mcp) · [pour les équipes](docs/teams.md)
 - **Claude Desktop, Cursor et autres clients :** lancez chaque serveur via `wrap` ; les définitions d'outils modifiées attendent votre approbation. [Wrapper](#protéger-claude-desktop-ou-cursor-avec-un-wrapper)
+- **Un serveur vous sert-il ce qu’il sert à tout le monde ?** `scan --histor` interroge le journal public HISTOR sur chaque serveur distant et chaque serveur stdio lancé depuis npm ou PyPI. Il envoie l’endpoint ou le nom du paquet et un condensé, jamais le texte des outils, et signale un ensemble qu’HISTOR n’a jamais vu. [HISTOR dans le guide de scan](docs/scan.fr.md)
 <!-- /warden-keep -->
 
 <!-- star-line -->

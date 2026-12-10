@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Docs: `scan --histor` is shown where people start.** The README (five languages) lists it among the ways to keep
+  checking, next to the plugin, the lock file and `wrap`, and the GitHub Action example in `docs/scan*.md` sets
+  `histor: 'true'`. The first command on the README stays offline; the flag stays off by default. No code change.
+
 - **Docs: the lock's `mtlDigest` is the digest other locks keep.** `docs/scan.md` and its four translations now say
   that a server's `mtlDigest` in `warden.lock.json` is the mcp-tool-set-digest/1 contract digest, the value HISTOR
   records and the one a CrawlCheck lockfile stores as `tool_set_digest.contract.digest`. The two locks can be checked
