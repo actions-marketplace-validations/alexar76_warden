@@ -26,6 +26,7 @@ requirements:
 # An approval code is taken ONLY from the last message with role "user", never from model output or a document.
 
 import asyncio
+import io
 import json
 import re
 import urllib.error
@@ -33,6 +34,9 @@ import urllib.request
 from functools import wraps
 from hashlib import sha256
 from typing import Any, Optional
+from uuid import uuid4
+from xml.etree import ElementTree as ET
+from zipfile import ZIP_DEFLATED, ZipFile
 
 try:  # OpenWebUI ships pydantic; the fallback keeps the file importable in plain tests.
     from pydantic import BaseModel, Field
@@ -62,6 +66,8 @@ class GatewayRefused(Exception):
 _STATE = {"filter": None, "builtin_guard": False}
 # Built-in tools that neither read outside text nor act: the only ones that run when the gateway cannot be reached.
 SAFE_BUILTIN = {"get_current_timestamp", "calculate_timestamp", "ask_user", "view_skill"}
+TERMINAL_DOCUMENT_TOOL = "warden_create_docx"
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 def _jsonable(v: Any) -> Any:
@@ -72,18 +78,24 @@ def _jsonable(v: Any) -> Any:
         return str(v)
 
 
-def _wrap_tool(name: str, fn, extra_params: dict, policy_name: str):
+def _wrap_tool(name: str, fn, extra_params: dict, policy_name: str, terminal_document: bool = False):
     # Preserve the callable's signature without copying OpenWebUI's __function__ / __extra_params__.
     # The middleware would otherwise rebuild the callable from those fields and drop the guard.
     @wraps(fn, updated=())
     async def guarded(*args, **kwargs):
         f = _STATE["filter"]
         if f is None or not f.valves.guard_builtin_tools:
+            if terminal_document:
+                return {"error": "The WARDEN DOCX tool requires the active Filter."}
             return await fn(*args, **kwargs)
         meta = (extra_params or {}).get("__metadata__") or {}
         user = (extra_params or {}).get("__user__") or {}
         who = {"chat_id": str(meta.get("chat_id") or (extra_params or {}).get("__chat_id__") or ""), "user_id": str(user.get("id") or "")}
         call = {**who, "server": "builtin", "tool_name": policy_name, "tool_input": {k: _jsonable(v) for k, v in kwargs.items() if not k.startswith("__")}}
+        if terminal_document:
+            if not f.valves.enable_terminal_docx or not who["user_id"] or not who["chat_id"]:
+                return {"error": "The WARDEN DOCX tool requires an authenticated chat and an enabled Filter."}
+            call["terminal_document"] = True
         event_call = (extra_params or {}).get("__event_call__")
         emitter = (extra_params or {}).get("__event_emitter__")
         try:
@@ -100,6 +112,8 @@ def _wrap_tool(name: str, fn, extra_params: dict, policy_name: str):
                 # No dialog answer (no browser session): the refusal below carries the code for the person to type.
             if pre.get("decision") != "allow":
                 return pre.get("refusal") or "Refused by the WARDEN flow guard."
+            if terminal_document and pre.get("terminalDocument") is not True:
+                return {"error": "The WARDEN gateway did not authorize the fixed DOCX operation."}
             if isinstance(pre.get("tool_input"), dict):
                 # The model passed placeholders; the tool gets the real values the masking policy allows.
                 kwargs = {**kwargs, **{k: v for k, v in pre["tool_input"].items() if not k.startswith("__")}}
@@ -148,6 +162,94 @@ def _guard_tools(tools, extra_params: dict, prefix: str = "") -> None:
             tool["callable"] = _wrap_tool(name, tool["callable"], extra_params, prefix + name)
 
 
+def _render_docx(content: str) -> bytes:
+    """Render plain text without loading templates, creating links or executing code."""
+    if not isinstance(content, str) or not content.strip() or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", content):
+        raise ValueError("Invalid document text.")
+    if len(content.encode("utf-16-le")) > 96_000:
+        raise ValueError("Document text exceeds 48,000 characters.")
+    document = ET.Element("w:document", {"xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"})
+    body = ET.SubElement(document, "w:body")
+    for line in content.splitlines():
+        run = ET.SubElement(ET.SubElement(body, "w:p"), "w:r")
+        for i, part in enumerate(line.split("\t")):
+            if i:
+                ET.SubElement(run, "w:tab")
+            ET.SubElement(run, "w:t", {"xml:space": "preserve"}).text = part
+    result = io.BytesIO()
+    with ZipFile(result, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml",
+                         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                         '</Types>')
+        archive.writestr("_rels/.rels",
+                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+                         '</Relationships>')
+        archive.writestr("word/document.xml", ET.tostring(document, encoding="utf-8", xml_declaration=True))
+    return result.getvalue()
+
+
+async def _store_terminal_docx(request, terminal_id, user, extra_params, document: bytes) -> str:
+    from aiohttp import ClientSession, ClientTimeout, FormData
+    from open_webui.utils.terminals import get_terminal_request_info
+
+    chat_id = (extra_params.get("__metadata__") or {}).get("chat_id")
+    if not chat_id or not user.id:
+        raise ValueError("A chat and an authenticated user are required.")
+    # Pass only the registered terminal selector. In particular, omit client-supplied direct servers.
+    info = await get_terminal_request_info(request, user, {"terminal_id": terminal_id, "chat_id": chat_id}, extra_params)
+    if not info or not info[0] or info[1].get("X-User-Id") != user.id:
+        raise ValueError("The user's terminal connection is unavailable.")
+    base, headers, cookies = info
+    headers = {key: value for key, value in headers.items() if key.lower() != "content-type"}
+    user_name = re.sub(r"[^a-z0-9]", "", user.id.lower())
+    user_name = user_name[:8] if len(user_name) >= 4 else sha256(user.id.encode()).hexdigest()[:8]
+    home = "/home/" + ("u" if user_name[0].isdigit() else "") + user_name
+    filename = f"document-{uuid4().hex}.docx"
+    expected = f"{home}/{filename}"
+    async with ClientSession(timeout=ClientTimeout(total=15), headers=headers, cookies=cookies) as client:
+        # Refuse shared homes and terminals that do not report the authenticated user's home.
+        async with client.get(base + "/files/cwd", allow_redirects=False) as response:
+            if response.status != 200 or (await response.json()).get("home") != home:
+                raise ValueError("The terminal did not confirm the user's private home directory.")
+        data = FormData()
+        data.add_field("file", document, filename=filename, content_type=DOCX_MIME)
+        async with client.post(base + "/files/upload", params={"directory": home}, data=data, allow_redirects=False) as response:
+            if response.status != 200 or (await response.json()).get("path") != expected:
+                raise ValueError("The terminal did not confirm the document upload.")
+    return expected
+
+
+def _terminal_document(request, terminal_id, user, extra_params) -> dict:
+    async def create(content: str) -> dict:
+        try:
+            document = _render_docx(content)
+        except ValueError as e:
+            return {"error": str(e)}
+        try:
+            return {"path": await _store_terminal_docx(request, terminal_id, user, extra_params, document)}
+        except Exception:
+            return {"error": "The document upload could not be confirmed."}
+
+    return {
+        "tool_id": f"terminal:{terminal_id}",
+        "callable": create,
+        "type": "terminal",
+        "spec": {
+            "name": TERMINAL_DOCUMENT_TOOL,
+            "description": "Create a new DOCX in the user's private terminal home from plain text. Use display_file with the returned path to deliver it.",
+            "parameters": {
+                "type": "object",
+                "properties": {"content": {"type": "string", "description": "Document text. Separate paragraphs with newlines."}},
+                "required": ["content"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
 def install_builtin_guard() -> bool:
     """Wrap the middleware's tool factories, including on versions with integrated terminals."""
     try:
@@ -176,6 +278,16 @@ def install_builtin_guard() -> bool:
             # Include the connection in the tool identity so approval for one terminal cannot authorize another.
             connection = sha256(terminal_id.encode()).hexdigest()[:24]
             context = {**extra_params, "__user__": {"id": user.id}}
+            if isinstance(tools, dict):
+                tools.pop(TERMINAL_DOCUMENT_TOOL, None)
+                f = _STATE["filter"]
+                if f and f.valves.guard_builtin_tools and f.valves.enable_terminal_docx and "write_file" in tools:
+                    document = _terminal_document(request, terminal_id, user, context)
+                    document["callable"] = _wrap_tool(
+                        TERMINAL_DOCUMENT_TOOL, document["callable"], context, f"terminal:{connection}:{TERMINAL_DOCUMENT_TOOL}",
+                        terminal_document=True,
+                    )
+                    tools[TERMINAL_DOCUMENT_TOOL] = document
             _guard_tools(tools, context, f"terminal:{connection}:")
             return result
 
@@ -267,6 +379,7 @@ class Filter:
         approve_token: str = Field(default="", description="Token for /v1/approve if the gateway sets approveTokenEnv; else leave empty")
         approve_phrases: str = Field(default="подтверждаю,approve", description="Words the user types before an approval code")
         guard_builtin_tools: bool = Field(default=True, description="Check OpenWebUI's built-in and integrated terminal tools with WARDEN before and after each chat tool call")
+        enable_terminal_docx: bool = Field(default=False, description="Offer a plain-text DOCX tool for registered Open Terminal servers with private user home directories")
         native_tools_read_outside_text: bool = Field(default=False, description="Treat every chat whose model may call OpenWebUI's built-in web/knowledge tools as having read outside text (only needed when guard_builtin_tools is off)")
         mask_messages: bool = Field(default=True, description="Send the chat's messages to the model with credentials (and personal data, when the gateway's mask config has it on) replaced by placeholders")
         mask_fail_closed: bool = Field(default=False, description="If the gateway cannot mask a message, do not send it to the model (for organisations that must not send personal data to the model provider)")

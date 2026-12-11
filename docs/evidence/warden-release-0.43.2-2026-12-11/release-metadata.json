@@ -1,16 +1,36 @@
 {
   "package": "@aimarket/warden",
   "version": "0.43.2",
-  "sourceCommit": "6123ae19f37d4fb02e80346b3a76d43e508042b4",
+  "sourceCommit": "f40a03630c40362bb8c188e2290aadb7a3291ed0",
   "tarball": "aimarket-warden-0.43.2.tgz",
-  "sha256": "9349310a32391a2e6571429b0a278fd472bd00075d144312c9626dffc66a2f21",
-  "npmShasum": "cff04846eadc007fbcd302c10a64cef192f1353b",
-  "integrity": "sha512-IPJk80X8ROInFemBq9d00xxC71OZ+x5CfBjj8vnMkI5TxK7UvSgX31MWo0UPl49Gj5vf7zhCMmWFHDW5JOjpGg==",
-  "buildDigest": "31bc3f4a53858360329123ec06244da1ab433468e2be3fb5c01a66a72a190e15",
+  "sha256": "3928086d91de7d69e55ad2857e0f528c85a01c76544813439179b5a7e3014ac2",
+  "npmShasum": "4e08d84ffad7f8dcb5191707fa823c6252f572df",
+  "integrity": "sha512-gPbw1z69XFrm1Ecn1DAav/t5iBVM6QG1Vd51bY63eOf1/SJUbVmmpVK244uZpu4TPHvsnrMqv+g+wmUh1UI0zw==",
+  "buildDigest": "e037b2ff132660ed6189bd6b5c0d872b3d1457998124588bf2ea46c9f99f8a8f",
   "files": 539,
   "tests": {
-    "warden": 2628,
-    "openWebUIAdapter": 31
+    "warden": 2630,
+    "openWebUIAdapter": 33
   },
-  "momus": "pending"
+  "supersedes": {
+    "npmShasum": "cff04846eadc007fbcd302c10a64cef192f1353b",
+    "buildDigest": "31bc3f4a53858360329123ec06244da1ab433468e2be3fb5c01a66a72a190e15"
+  },
+  "momus": {
+    "status": "candidate passed",
+    "run": "20261211T130944",
+    "phase": "candidate",
+    "imageDigest": "sha256:318b909e3e725ca5f3a4b0088b1d5d662502845f66b51324a1cf1e2d59efff63",
+    "evaluatedAt": "2026-12-11T13:09:44Z",
+    "expiresAt": "2026-12-13T12:40:56Z",
+    "receipt": "https://histor.modelmarket.dev/security-quality/candidate.json",
+    "evidence": "quality/",
+    "published": true
+  },
+  "npm": {
+    "published": true,
+    "publishedAt": "2026-12-11T13:15Z",
+    "method": "npm publish of the verified tarball (candidate-receipt attestation; publish_warden.sh gate reads latest.json and was not used)",
+    "dist-tag": "latest"
+  }
 }

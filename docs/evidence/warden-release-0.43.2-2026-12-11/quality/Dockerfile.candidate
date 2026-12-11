@@ -1,0 +1,15 @@
+# WARDEN 0.43.2 for HISTOR: prod-e4d7fb83-20261211 (= sha256:e4d7fb83467f…, the live MOMUS binding)
+# with vendored WARDEN replaced by the release archive of 0.43.2 (sha256 3928086d91de7d69e55ad2857e0f528c85a01c76544813439179b5a7e3014ac2)
+# and matching source under /opt/warden-source/src. Nothing of HISTOR's own code changes.
+FROM histor-histor:prod-e4d7fb83-20261211
+USER 0:0
+RUN rm -rf /app/scanner/node_modules/@aimarket/warden /opt/warden-source/src
+COPY package/ /app/scanner/node_modules/@aimarket/warden/
+COPY src/ /opt/warden-source/src/
+LABEL skopos.source.commit="6123ae19f37d4fb02e80346b3a76d43e508042b4" \
+      aicom.histor.overlay="warden-0432-e037-20261211" \
+      org.aimarket.release.candidate="warden-0.43.2" \
+      org.aimarket.release.tarball-sha256="3928086d91de7d69e55ad2857e0f528c85a01c76544813439179b5a7e3014ac2" \
+      org.aimarket.release.warden-build="e037b2ff132660ed6189bd6b5c0d872b3d1457998124588bf2ea46c9f99f8a8f"
+USER 65532:65532
+RUN node --input-type=module -e "import {readFileSync} from 'node:fs'; const p=JSON.parse(readFileSync('/app/scanner/node_modules/@aimarket/warden/package.json','utf8')); if(p.name!=='@aimarket/warden'||p.version!=='0.43.2') process.exit(1)"

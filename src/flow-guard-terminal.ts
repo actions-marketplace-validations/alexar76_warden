@@ -6,6 +6,14 @@ const PROCESS_ID = /^\d{8}-\d{6}-[a-f0-9]{6}$/;
 const PROCESS_TOOLS = new Set(['run_command', 'get_process_status']);
 const PATH_TOOLS = new Set(['read_file', 'write_file', 'replace_file_content', 'display_file']);
 const PROCESS_FIELDS = new Set(['id', 'command', 'status', 'exit_code', 'output', 'truncated', 'next_offset', 'log_path']);
+const DOCUMENT_NAME = /^document-[a-f0-9]{32}\.docx$/;
+export const TERMINAL_DOCUMENT_TOOL = 'warden_create_docx';
+
+/** The Filter owns this tool. It takes only literal text and assigns the output path itself. */
+export function terminalDocumentInput(args: Record<string, unknown>): boolean {
+  return Object.keys(args).length === 1 && typeof args.content === 'string' &&
+    args.content.length <= 48_000 && !!args.content.trim();
+}
 
 export function terminalOperation(name: string): string | undefined {
   return /^mcp__owui__terminal:[a-f0-9]{24}:([a-z_]+)$/.exec(name)?.[1];
@@ -86,6 +94,12 @@ function processResult(operation: string, args: Record<string, unknown>, value: 
 
 /** Keep document text and command output in the fingerprint scan. Strip only validated API fields. */
 export function terminalDataResult(operation: string, args: Record<string, unknown>, value: unknown, user: string): unknown {
+  if (operation === TERMINAL_DOCUMENT_TOOL && terminalDocumentInput(args)) {
+    const r = record(value);
+    const home = terminalHome(user);
+    if (home && r && Object.keys(r).length === 1 && typeof r.path === 'string' &&
+        r.path.startsWith(home + '/') && DOCUMENT_NAME.test(r.path.slice(home.length + 1))) return {};
+  }
   if (PROCESS_TOOLS.has(operation)) {
     const r = processResult(operation, args, value);
     if (!r) return value;

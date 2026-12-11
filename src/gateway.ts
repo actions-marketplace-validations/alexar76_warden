@@ -99,7 +99,7 @@ export function createGateway(config: GatewayConfig, env: NodeJS.ProcessEnv = pr
           const server = typeof b.server === 'string' ? b.server : 'openwebui';
           const tool = typeof b.tool_name === 'string' ? b.tool_name : '';
           const args = argsOf(b.tool_input);
-          const answer = decider.pre(w, server, tool, args);
+          const answer = decider.pre(w, server, tool, args, undefined, b.terminal_document === true);
           if (answer.decision !== 'allow') return send(res, 200, { ...answer, refusal: decider.refusal(answer, tool) });
           // An allowed call: the adapter runs the tool with `tool_input` when masking put real values back.
           try {
