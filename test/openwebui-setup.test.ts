@@ -249,7 +249,7 @@ describe('warden-mcp openwebui setup', () => {
     expect(compose).toContain('networks: [openwebui, upstream-1]');
     expect(compose).toContain('openwebui:\n    external: true\n    name: "openwebui_default"');
     expect(compose).toContain('upstream-1:\n    external: true\n    name: "litellm_default"');
-  });
+  }, 30_000); // two full setups; ~1.7 s locally but exceeded the 5 s default on a loaded CI runner
 
   it('puts a running OpenWebUI behind the gateway, proves it, and undoes it', async () => {
     const crm = await upstreamMcp('up-secret');
