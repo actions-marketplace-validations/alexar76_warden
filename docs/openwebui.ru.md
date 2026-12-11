@@ -117,9 +117,15 @@ flowchart LR
 | Python-инструменты OpenWebUI (Workspace → Tools) | `@warden_guard` на каждом методе |
 | Собственные инструменты OpenWebUI в нативном вызове функций (`search_web`, `fetch_url`, заметки, память, код, календарь, …) | `guard_builtin_tools` у Filter: каждый вызов через `/v1/pre` и `/v1/post` |
 | Вызовы инструментов терминала из чата (Интеграции → Open Terminal) | `guard_builtin_tools` у Filter: каждый вызов через `/v1/pre` и `/v1/post` |
-| Старый веб-поиск, база знаний, прикреплённые файлы, страницы | Filter: `inlet` сообщает о них до запуска модели |
+| Старый веб-поиск, база знаний, прикреплённые файлы, страницы | Filter сообщает об источниках на `inlet` и маскирует собранный текст на `request` |
 | Сообщение человека, коды подтверждения | Filter: `inlet` |
 | Источники, на которые ссылается ответ | Filter: `outlet` |
+
+В Open WebUI 0.11.4 и других версиях со стадией `request` Filter маскирует текст после подстановки
+содержимого вложений и найденных источников. Новые совпадения на этой стадии относятся к контексту.
+Слова пользователя WARDEN по-прежнему фиксирует на `inlet`.
+При включённом `mask_messages` сбой маскирования останавливает запрос с файлами или найденными источниками.
+`mask_fail_closed` распространяет это правило и на обычные запросы.
 
 Для найденного текста два правила. В нативном вызове функций веб читают встроенные `search_web` и `fetch_url`, поэтому
 чат считается прочитавшим чужой текст, когда результат действительно пришёл — с этого хоста и с проверкой текста на
@@ -175,7 +181,7 @@ Settings → External Tools). **С WARDEN 0.31.0**; на более старой
 `--local` ниже).
 
 ```bash
-npx -y @aimarket/warden@0.43.2 openwebui setup --url http://localhost:3000 --email admin@example.com
+npx -y @aimarket/warden@0.43.3 openwebui setup --url http://localhost:3000 --email admin@example.com
 ```
 
 Пароль команда спросит (или возьмёт из `OPENWEBUI_PASSWORD`); вместо него подойдёт API-ключ или JWT администратора в
@@ -254,14 +260,14 @@ OpenWebUI is behind WARDEN.
 
 Дальше:
 
-- `npx -y @aimarket/warden@0.43.2 openwebui check` проверяет Filter, включая `guard_builtin_tools`. После обновления
+- `npx -y @aimarket/warden@0.43.3 openwebui check` проверяет Filter, включая `guard_builtin_tools`. После обновления
   OpenWebUI вызовите инструмент терминала из чата и сверьте журнал шлюза, чтобы подтвердить работу обёртки;
-- метки: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.43.2 warden-mcp gateway
+- метки: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.43.3 warden-mcp gateway
   labels --config /etc/warden/gateway.json` печатает инструменты, которые чаты вызывали без метки; добавьте их в
   `warden-openwebui/state/flow-policy.json` (`outbound`, `destructive`, `private`, `untrusted`) — файл читается при
   каждом вызове;
 - после пилота — `"mode": "deny"` в том же файле;
-- `npx -y @aimarket/warden@0.43.2 openwebui undo` возвращает исходные подключения, выключает Filter и останавливает шлюз.
+- `npx -y @aimarket/warden@0.43.3 openwebui undo` возвращает исходные подключения, выключает Filter и останавливает шлюз.
   Файлы остаются. Перезапустите OpenWebUI, чтобы выгрузить из памяти обёртки встроенных инструментов и терминала.
 
 Что остаётся за вами:
@@ -307,7 +313,7 @@ networks: { tools: {}, front: {} }
 services:
   warden-gateway:
     image: node:22-bookworm-slim
-    command: ["npx", "-y", "@aimarket/warden@0.43.2", "gateway", "--config", "/etc/warden/gateway.json"]
+    command: ["npx", "-y", "@aimarket/warden@0.43.3", "gateway", "--config", "/etc/warden/gateway.json"]
     environment:
       WARDEN_GATEWAY_TOKEN: ${WARDEN_GATEWAY_TOKEN}
       WARDEN_APPROVE_TOKEN: ${WARDEN_APPROVE_TOKEN}

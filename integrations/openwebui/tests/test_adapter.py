@@ -33,9 +33,10 @@ class Gateway:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 gw.requests.append((self.path, body, self.headers.get("authorization")))
-                r = gw.replies.get(self.path, {"ok": True})
+                default_reply = {"value": body["value"], "total": 0} if self.path == "/v1/mask" else {"ok": True}
+                r = gw.replies.get(self.path, default_reply)
                 if isinstance(r, list):
-                    r = r.pop(0) if r else {"ok": True}
+                    r = r.pop(0) if r else default_reply
                 status = 200
                 if isinstance(r, tuple):
                     status, r = r
@@ -582,6 +583,53 @@ class MaskingTest(unittest.TestCase):
             run(self.f.inlet({"messages": [{"role": "user", "content": "hello"}]}, __user__=self.user, __metadata__=self.meta))
         self.assertIn("not sent to the model", str(e.exception))
         self.gw = Gateway()  # tearDown closes it
+
+    def test_request_masks_attachments_inserted_after_inlet_without_adding_user_intent(self):
+        body = {"files": [{"type": "file", "name": "report.txt", "context": "full"}],
+                "messages": [{"role": "user", "content": "Revise the report."}]}
+        run(self.f.inlet(body, __user__=self.user, __metadata__=self.meta))
+        secret = "ghp_" + "x1Y2" * 9
+        placeholder = "WARDEN_SECRET_7Q2M9XD4RK"
+        context = f"<source id=\"1\">Service key: {secret}</source>\n\nRevise the report."
+        body["messages"][-1]["content"] = context
+        self.gw.replies["/v1/mask"] = {"value": [context.replace(secret, placeholder)], "total": 1}
+        run(self.f.request(body, __user__=self.user, __metadata__=self.meta))
+
+        calls = [(p, b) for p, b, _ in self.gw.requests]
+        self.assertEqual([p for p, _ in calls], ["/v1/prompt", "/v1/source", "/v1/mask", "/v1/mask"])
+        self.assertEqual(calls[0][1]["prompt"], "Revise the report.")
+        self.assertEqual((calls[1][1]["kind"], calls[1][1]["name"]), ("file", "report.txt"))
+        self.assertEqual(calls[-1][1], {**self.meta, "user_id": self.user["id"],
+                                        "server": "openwebui-chat", "value": [context], "history": True})
+        self.assertEqual(body["messages"][-1]["content"], context.replace(secret, placeholder))
+
+    def test_request_masks_context_again_after_messages_are_rebuilt(self):
+        body = {"metadata": {**self.meta, "sources": [{"source": {"name": "report.txt"}}]},
+                "messages": [{"role": "system", "content": "Document: ghp_SECRET"}]}
+        self.gw.replies["/v1/mask"] = {"value": ["Document: WARDEN_SECRET_7Q2M9XD4RK"], "total": 1}
+        run(self.f.request(body, __user__=self.user))
+        self.assertEqual(body["messages"][0]["content"], "Document: WARDEN_SECRET_7Q2M9XD4RK")
+
+        body["messages"][0]["content"] = [{"type": "text", "text": "Document: ghp_SECRET"},
+                                         {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}}]
+        run(self.f.request(body, __user__=self.user))
+        self.assertEqual(self.gw.paths(), ["/v1/mask", "/v1/mask"])
+        self.assertEqual(self.gw.requests[-1][1]["chat_id"], self.meta["chat_id"])
+        self.assertEqual(body["messages"][0]["content"][0]["text"], "Document: WARDEN_SECRET_7Q2M9XD4RK")
+        self.assertEqual(body["messages"][0]["content"][1]["image_url"]["url"], "data:image/png;base64,abc")
+
+    def test_request_with_external_context_stops_on_failed_or_invalid_masking(self):
+        body = {"messages": [{"role": "user", "content": "The expanded document context."}]}
+        for reply in ((503, {"error": "gateway offline"}), {}, {"value": [None], "total": 1}):
+            with self.subTest(reply=reply):
+                self.gw.replies["/v1/mask"] = reply
+                with self.assertRaisesRegex(RuntimeError, "not sent to the model"):
+                    run(self.f.request(body, __user__=self.user, __metadata__={**self.meta, "sources": [{"source": {}}]}))
+        # A plain request keeps the configured failure mode.
+        self.assertIs(run(self.f.request(body, __user__=self.user, __metadata__=self.meta)), body)
+        self.f.valves.mask_fail_closed = True
+        with self.assertRaisesRegex(RuntimeError, "not sent to the model"):
+            run(self.f.request(body, __user__=self.user, __metadata__=self.meta))
 
     def test_outlet_reveals_the_last_answer(self):
         self.gw.replies["/v1/reveal"] = {"text": "Write to ann.smith@acme.org"}

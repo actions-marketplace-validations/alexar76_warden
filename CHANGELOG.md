@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.43.3 — 2026-12-11 (Security: Open WebUI attachment masking)
+
+- The Open WebUI Filter masks the final request text after Open WebUI inserts attachment and retrieval
+  context. The same check runs on follow-up model requests. Newly found credentials keep their
+  context origin, and a failed masking pass stops a request with attachments or retrieved sources.
+
 ## 0.43.2 — 2026-12-11 (Security: Open Terminal credential restoration)
 
 - The gateway refuses integrated Open Terminal calls that would restore a masked credential into

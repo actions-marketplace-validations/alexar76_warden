@@ -1,7 +1,7 @@
 """
 title: WARDEN flow guard
 author: AIMarket (alexar76)
-version: 0.2.0
+version: 0.2.1
 license: MIT
 description: Tells the WARDEN gateway what happens in a chat (the user's own words, web search, documents, files, approval codes) so it can refuse a send or a destructive call made after the model read someone else's text; masks credentials (and personal data, when the gateway has it on) in what the model reads and shows the person the real values in the answer.
 requirements:
@@ -16,6 +16,7 @@ requirements:
 # - inlet, masking (mask_messages, default on): the chat's text goes to the model with credentials replaced by placeholders
 #   (WARDEN_SECRET_…), and personal data too when the gateway's mask config turns it on (/v1/mask). The table that links
 #   a placeholder to its value stays in the gateway's memory.
+# - request: masks the final text after Open WebUI adds retrieved file and web context, before each model call.
 # - outlet: records the sources the answer was built from (web pages it cites); with reveal_answers (default on) the
 #   person sees the answer with personal data back in place of its placeholders (/v1/reveal); credentials stay masked.
 # - built-in tools: the model's placeholders become real values for the tool (/v1/pre returns tool_input), and the
@@ -381,8 +382,8 @@ class Filter:
         guard_builtin_tools: bool = Field(default=True, description="Check OpenWebUI's built-in and integrated terminal tools with WARDEN before and after each chat tool call")
         enable_terminal_docx: bool = Field(default=False, description="Offer a plain-text DOCX tool for registered Open Terminal servers with private user home directories")
         native_tools_read_outside_text: bool = Field(default=False, description="Treat every chat whose model may call OpenWebUI's built-in web/knowledge tools as having read outside text (only needed when guard_builtin_tools is off)")
-        mask_messages: bool = Field(default=True, description="Send the chat's messages to the model with credentials (and personal data, when the gateway's mask config has it on) replaced by placeholders")
-        mask_fail_closed: bool = Field(default=False, description="If the gateway cannot mask a message, do not send it to the model (for organisations that must not send personal data to the model provider)")
+        mask_messages: bool = Field(default=True, description="Mask credentials (and enabled personal data) in messages and retrieved context before model calls")
+        mask_fail_closed: bool = Field(default=False, description="Stop all model requests when masking fails. Requests with retrieved context or attachments stop regardless of this setting.")
         reveal_answers: bool = Field(default=True, description="Show the person the answer with personal data back in place of its placeholders (credentials stay masked)")
         timeout_seconds: float = Field(default=5.0, description="Per request to the gateway")
         priority: int = Field(default=-100, description="Run before other filters")
@@ -502,7 +503,24 @@ class Filter:
             await self._mask_messages(who, body, __event_emitter__)
         return body
 
-    async def _mask_messages(self, who: dict, body: dict, emitter) -> None:
+    async def request(self, body: dict, __user__: Optional[dict] = None, __metadata__: Optional[dict] = None,
+                      __event_emitter__=None) -> dict:
+        if not self.valves.mask_messages:
+            return body
+        meta = __metadata__ or {}
+        payload_meta = body.get("metadata") or {}
+        who = {
+            "chat_id": str(meta.get("chat_id") or payload_meta.get("chat_id") or body.get("chat_id") or ""),
+            "user_id": str((__user__ or {}).get("id") or ""),
+        }
+        has_context = any(data.get("files") or data.get("sources") for data in (meta, payload_meta, body))
+        # Open WebUI can put retrieved text in a user or system message. Neither role
+        # establishes its origin. Keep origins already recorded by the inlet and tool guards.
+        await self._mask_messages(who, body, __event_emitter__, final_request=True, require_masking=has_context)
+        return body
+
+    async def _mask_messages(self, who: dict, body: dict, emitter, *, final_request: bool = False,
+                             require_masking: bool = False) -> None:
         """Replace credentials (and personal data, when on) in the text of every message with the gateway's placeholders.
 
         Only text: an image part's data URL is not text and is left alone. The person's own messages are masked with origin
@@ -533,21 +551,30 @@ class Filter:
             else:
                 m["content"][i] = {**m["content"][i], "text": value}
 
+        if final_request:
+            groups = [({"server": "openwebui-chat"}, slots)]
+        else:
+            groups = [
+                ({"origin": "user"}, [s for s in slots if s[2] == "user"]),
+                ({"server": "openwebui-chat"}, [s for s in slots if s[2] != "user"]),
+            ]
         try:
-            for origin, group in (("user", [s for s in slots if s[2] == "user"]), ("chat", [s for s in slots if s[2] != "user"])):
+            for origin, group in groups:
                 if not group:
                     continue
-                r = await self._call("/v1/mask", {**who, **({"origin": "user"} if origin == "user" else {"server": "openwebui-chat"}),
-                                                  "value": [text_of(s) for s in group], "history": True})
-                values = r.get("value")
-                if isinstance(values, list) and len(values) == len(group) and r.get("total"):
+                r = await self._call("/v1/mask", {**who, **origin, "value": [text_of(s) for s in group], "history": True})
+                values = r.get("value") if isinstance(r, dict) else None
+                total = r.get("total") if isinstance(r, dict) else None
+                if (not isinstance(values, list) or len(values) != len(group) or
+                        not all(isinstance(value, str) for value in values) or type(total) is not int or total < 0):
+                    raise GatewayRefused("invalid masking response")
+                if total:
                     for s, v in zip(group, values):
-                        if isinstance(v, str):
-                            set_text(s, v)
-        except (GatewayUnavailable, GatewayRefused) as e:
-            if self.valves.mask_fail_closed:
-                raise Exception(f"WARDEN could not mask this message ({e}); it was not sent to the model.") from None
-            await self._warn(emitter, f"WARDEN недоступен ({e}): сообщения ушли модели без маскирования")
+                        set_text(s, v)
+        except (GatewayUnavailable, GatewayRefused):
+            if require_masking or self.valves.mask_fail_closed:
+                raise RuntimeError("WARDEN could not mask this request. It was not sent to the model.") from None
+            await self._warn(emitter, "WARDEN не смог замаскировать текст. Запрос продолжится без этой проверки.")
 
     async def outlet(self, body: dict, __user__: Optional[dict] = None, __metadata__: Optional[dict] = None,
                      __event_emitter__=None) -> dict:
