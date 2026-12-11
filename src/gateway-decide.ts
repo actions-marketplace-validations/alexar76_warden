@@ -273,9 +273,19 @@ export class Decider {
 
   /** Real values back into a call to `server`/`tool`; a placeholder the policy keeps from it throws MaskRefusal. */
   restore<T>(who: Who, server: string, tool: string, value: T, encode?: (v: string) => string): T {
-    const r = this.maskSession(who).restore(value, { server, tool }, encode);
-    if (r.restored && who.chat) this.note(this.session(who), who, { kind: 'restore', server, tool: safeToolName(tool), restored: maskSummary(r.kinds) });
-    return r.value;
+    // Open WebUI uses one masking origin for all built-in tools. Terminal calls can persist
+    // or forward their inputs, so that shared origin cannot authorize restoring credentials.
+    const blockCredentialRestore = server === 'builtin' && tool.startsWith('terminal:');
+    try {
+      const r = this.maskSession(who).restore(value, { server, tool, blockCredentialRestore }, encode);
+      if (r.restored && who.chat) this.note(this.session(who), who, { kind: 'restore', server, tool: safeToolName(tool), restored: maskSummary(r.kinds) });
+      return r.value;
+    } catch (e) {
+      if (blockCredentialRestore && e instanceof MaskRefusal && who.chat) {
+        this.note(this.session(who), who, { kind: 'mask_refusal', server, tool: safeToolName(tool), decision: 'deny', reason: 'mask_scope' });
+      }
+      throw e;
+    }
   }
 
   /** Placeholders back to values for the person reading the answer (personal data by default; credentials stay masked). */

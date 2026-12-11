@@ -1,0 +1,16 @@
+{
+  "package": "@aimarket/warden",
+  "version": "0.43.2",
+  "sourceCommit": "6123ae19f37d4fb02e80346b3a76d43e508042b4",
+  "tarball": "aimarket-warden-0.43.2.tgz",
+  "sha256": "9349310a32391a2e6571429b0a278fd472bd00075d144312c9626dffc66a2f21",
+  "npmShasum": "cff04846eadc007fbcd302c10a64cef192f1353b",
+  "integrity": "sha512-IPJk80X8ROInFemBq9d00xxC71OZ+x5CfBjj8vnMkI5TxK7UvSgX31MWo0UPl49Gj5vf7zhCMmWFHDW5JOjpGg==",
+  "buildDigest": "31bc3f4a53858360329123ec06244da1ab433468e2be3fb5c01a66a72a190e15",
+  "files": 539,
+  "tests": {
+    "warden": 2628,
+    "openWebUIAdapter": 31
+  },
+  "momus": "pending"
+}

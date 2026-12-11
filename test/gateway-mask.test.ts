@@ -128,6 +128,34 @@ describe('gateway masking: MCP over HTTP', () => {
 });
 
 describe('gateway masking: /v1 for adapters', () => {
+  it('refuses to restore credentials for integrated Open Terminal in audit, even for the same masking origin', async () => {
+    const base = await start(setup([]));
+    const who = { chat_id: 'terminal-audit', user_id: 'u1', server: 'builtin' };
+    const terminal = `terminal:${'a'.repeat(24)}:`;
+    const masked = await v1(base, 'mask', { ...who, tool_name: terminal + 'read_file', value: GH });
+    expect(masked.value).toMatch(/^WARDEN_SECRET_/);
+
+    for (const [operation, args] of [
+      ['write_file', { path: 'report.txt', content: masked.value }],
+      ['replace_file_content', { path: 'report.txt', content: masked.value }],
+      ['run_command', { command: masked.value }],
+    ] as const) {
+      const response = await v1(base, 'pre', { ...who, tool_name: terminal + operation, tool_input: args });
+      expect(response).toMatchObject({ decision: 'deny', mode: 'audit', reason: 'mask_scope' });
+      expect(response.tool_input).toBeUndefined();
+      expect(response.code).toBeUndefined();
+      expect(JSON.stringify(response)).not.toContain(GH);
+    }
+
+    const restored = await v1(base, 'restore', { ...who, tool_name: terminal + 'write_file', value: masked.value });
+    expect(restored).toMatchObject({ ok: false });
+    expect(restored.value).toBeUndefined();
+    const ordinary = await v1(base, 'pre', {
+      ...who, tool_name: terminal + 'write_file', tool_input: { path: 'report.txt', content: 'ordinary text' },
+    });
+    expect(ordinary).toMatchObject({ decision: 'allow', mode: 'audit' });
+  });
+
   it('mask (user origin and history), restore, refusal, and /v1/pre + /v1/post for native tools', async () => {
     const base = await start(setup([], { mask: { personal: 'gdpr' } }));
     const who = { chat_id: 'c9', user_id: 'u1' };
