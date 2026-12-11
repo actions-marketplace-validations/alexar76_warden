@@ -580,6 +580,32 @@ describe('gateway: flow guard and approval codes', () => {
     expect(await searchThenOpen('named', `Открой ${file}`)).toMatchObject({ decision: 'allow' });
   });
 
+  it.each(['deny', 'audit'])('allows private document text only through the fixed terminal writer in %s', async mode => {
+    const labels = { 'mcp__owui__terminal:*:display_file': ['private', 'untrusted'] };
+    const { g } = setup([], {}, { mode, labels });
+    const base = await start(g);
+    const context = { chat_id: 'docx', user_id: 'abcdefab-4400-4000-8000-000000000001', server: 'builtin' };
+    const tool = (operation: string) => ({ ...context, tool_name: `terminal:0123456789abcdef01234567:${operation}` });
+    const content = 'Internal project summary with account reference TEST123456789 for the quarterly review.';
+    const doc = { ...tool('warden_create_docx'), terminal_document: true, tool_input: { content } };
+    await v1(base, 'prompt', { ...context, prompt: 'Собери отчёт в DOCX.' });
+    await v1(base, 'post', { ...tool('read_file'), tool_input: { path: 'report.txt' }, tool_response: { content } });
+    expect((await v1(base, 'pre', doc)).body).toMatchObject({ decision: 'allow', terminalDocument: true });
+
+    const expected = mode === 'deny' ? { decision: 'deny', reason: 'personal_data' }
+      : { decision: 'allow', wouldRefuse: 'personal_data' };
+    expect((await v1(base, 'pre', { ...doc, terminal_document: false })).body).toMatchObject(expected);
+    expect((await v1(base, 'pre', { ...doc, ...tool('run_command'), tool_input: { command: content } })).body).toMatchObject(expected);
+    expect((await v1(base, 'pre', { ...doc, tool_input: { content, path: 'report.docx' } })).body.terminalDocument).toBeUndefined();
+    expect((await v1(base, 'pre', { ...doc, tool_input: { content: `token ghp_${'Ab1'.repeat(12)}` } })).body)
+      .toMatchObject({ decision: 'deny', reason: 'secret' });
+
+    const path = `/home/abcdefab/document-${'a'.repeat(32)}.docx`;
+    await v1(base, 'post', { ...doc, tool_response: { path } });
+    expect((await v1(base, 'pre', { ...tool('display_file'), tool_input: { path } })).body)
+      .toMatchObject({ decision: 'allow' });
+  });
+
   it('removes chat state older than the retention period', async () => {
     const { g, dir } = setup([], { retentionDays: 1 });
     g.decider.source({ chat: 'old', user: 'u' }, { kind: 'web_search', query: 'q' });

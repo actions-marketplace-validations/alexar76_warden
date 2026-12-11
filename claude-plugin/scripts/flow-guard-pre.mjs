@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { absPath, flowPaths, isSecretPath, sessionKey, stateDir } from './flow-guard-paths.mjs';
 import { FlowPolicyError, globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.mjs';
 import { classifyCall } from './flow-guard-classify.mjs';
-import { terminalDataArguments, terminalFileDestination, terminalOperation } from './flow-guard-terminal.mjs';
+import { TERMINAL_DOCUMENT_TOOL, terminalDataArguments, terminalDocumentInput, terminalFileDestination, terminalOperation } from './flow-guard-terminal.mjs';
 import { guiOperation, screenCall } from './flow-guard-screen.mjs';
 import { DEST_ARG_NAMES, allowedDestination, destinations, hasDestinationArgument, keepsDestination, namedByUser } from './flow-guard-destinations.mjs';
 import { piiTokens, secretPattern } from './flow-guard-fingerprints.mjs';
@@ -121,9 +121,9 @@ function reservePublicRequest(paths, tool, input, checked, policy, env) {
     });
     return grant;
 }
-export function flowPre(input, env = process.env, presentation = 'hook', detail) {
+export function flowPre(input, env = process.env, presentation = 'hook', detail, terminalDocument = false) {
     try {
-        return checkCall(input, env, presentation, detail);
+        return checkCall(input, env, presentation, detail, terminalDocument);
     }
     catch (error) {
         if (!(error instanceof FlowPolicyError))
@@ -133,11 +133,11 @@ export function flowPre(input, env = process.env, presentation = 'hook', detail)
         return { permissionDecision: 'deny', permissionDecisionReason: error.message };
     }
 }
-function checkCall(input, env, presentation, detail) {
+function checkCall(input, env, presentation, detail, terminalDocument) {
     const policy = loadPolicy(env);
     if (detail)
         detail.mode = policy.mode;
-    if (policy.mode === 'off')
+    if (policy.mode === 'off' && !terminalDocument)
         return undefined;
     const toolName = typeof input.tool_name === 'string' ? input.tool_name : '';
     const sessionId = typeof input.session_id === 'string' ? input.session_id : '';
@@ -155,10 +155,22 @@ function checkCall(input, env, presentation, detail) {
             disposition: 'policy_allowed', approvalOutcome: 'unknown', mode: policy.mode });
         return undefined;
     }
-    const c = classifyCall(toolName, toolInput, cwd, policy, env);
-    const state = readFlowState(paths.state);
     const terminalUser = typeof input.terminal_user_id === 'string' ? input.terminal_user_id : undefined;
     const terminal = terminalUser === undefined ? undefined : terminalOperation(toolName);
+    const localDocument = terminalDocument && terminal === TERMINAL_DOCUMENT_TOOL && !!terminalUser && terminalDocumentInput(toolInput);
+    if (policy.mode === 'off' && !localDocument)
+        return undefined;
+    const c = classifyCall(toolName, toolInput, cwd, policy, env);
+    const state = readFlowState(paths.state);
+    if (localDocument) {
+        // The WARDEN Filter writes a new file to the authenticated user's home. The body is
+        // document text, not a destination, command, or input to an external renderer.
+        c.labels.delete('outbound');
+        c.labels.delete('destructive');
+        c.hosts = [];
+        if (detail)
+            detail.terminalDocument = true;
+    }
     const file = terminalUser !== undefined && terminal && hasDestinationArgument(toolName, { path: toolInput.path }, policy)
         ? terminalFileDestination(terminal, toolInput.path, terminalUser) : undefined;
     const namedDestination = (dests) => namedByUser(dests, state, file);
@@ -184,7 +196,7 @@ function checkCall(input, env, presentation, detail) {
         decision = { permissionDecision: tainted || policy.mode === 'deny' ? 'deny' : 'ask', permissionDecisionReason: `WARDEN flow guard: this call would change WARDEN's policy or Claude Code's hook/MCP settings${tainted ? ` after the session read outside text (${sourcesText(state, defTaint)})` : ''}.` };
     }
     else if (c.labels.has('outbound') || toolName.startsWith('mcp__') || ['WebFetch', 'WebSearch'].includes(toolName)) {
-        const dataInput = terminalUser === undefined ? toolInput : terminalDataArguments(terminal, toolInput, terminalUser);
+        const dataInput = localDocument ? {} : terminalUser === undefined ? toolInput : terminalDataArguments(terminal, toolInput, terminalUser);
         const stores = readStores(paths);
         // Private text this same MCP server or web host sent earlier in the session may go back to it (flow-guard-leak.ts).
         const party = partyKey(toolName, toolInput);
@@ -375,6 +387,8 @@ function checkCall(input, env, presentation, detail) {
         }
     }
     if (decision) {
+        if (localDocument)
+            decision.permissionDecision = 'deny';
         let targets = targetSummary(toolName, toolInput, policy, sensitivePayload);
         // The screen label is outside text: the prompt names only the guard's own word for it, never the label.
         const word = screen?.verb ?? screen?.destroy;
@@ -396,14 +410,14 @@ function checkCall(input, env, presentation, detail) {
         }
         // These are guard decisions, not proof a dialog was shown or a human clicked it. Never infer
         // approval from PostToolUse: execution can also follow automatic client permissions.
-        const disposition = policy.mode === 'audit' || presentation === 'audit' ? 'audit_only'
+        const disposition = !localDocument && (policy.mode === 'audit' || presentation === 'audit') ? 'audit_only'
             : decision.permissionDecision === 'deny' || presentation === 'refuse' ? 'refused' : 'approval_requested';
         log(paths, { event: 'pre', tool: safeToolName(toolName), decision: decision.permissionDecision, reason, disposition,
             approvalOutcome: 'unknown', mode: policy.mode, labels: [...c.labels] });
     }
     if (publicGrant)
         log(paths, { event: 'pre', tool: safeToolName(toolName), decision: 'allow', reason: 'credential_public_request', disposition: 'policy_allowed', approvalOutcome: 'unknown', mode: policy.mode });
-    if (policy.mode === 'audit')
+    if (policy.mode === 'audit' && !localDocument)
         return undefined;
     // `deny` means nobody is asked: a runtime without a person (Codex, `-p`, a skip-permissions daemon) may run a call
     // it was asked about. Every branch above already honours the mode; this keeps a future one from leaking an `ask`.

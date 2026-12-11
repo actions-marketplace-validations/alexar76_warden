@@ -5,7 +5,7 @@ import type { FlowDecision, FlowPolicy, FlowPresentation, FlowState } from './fl
 import { absPath, flowPaths, isSecretPath, sessionKey, stateDir } from './flow-guard-paths.js';
 import { FlowPolicyError, globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.js';
 import { classifyCall } from './flow-guard-classify.js';
-import { terminalDataArguments, terminalFileDestination, terminalOperation } from './flow-guard-terminal.js';
+import { TERMINAL_DOCUMENT_TOOL, terminalDataArguments, terminalDocumentInput, terminalFileDestination, terminalOperation } from './flow-guard-terminal.js';
 import { guiOperation, screenCall } from './flow-guard-screen.js';
 import { DEST_ARG_NAMES, allowedDestination, destinations, hasDestinationArgument, keepsDestination, namedByUser } from './flow-guard-destinations.js';
 import { piiTokens, secretPattern } from './flow-guard-fingerprints.js';
@@ -95,10 +95,10 @@ function reservePublicRequest(paths: ReturnType<typeof flowPaths>, tool: string,
 }
 
 /** Mode of the policy used for this call and, when a rule fires, the reason for the adapter to report. */
-export interface FlowPreDetail { mode?: FlowPolicy['mode']; reason?: FlowReason; sensitive?: boolean }
+export interface FlowPreDetail { mode?: FlowPolicy['mode']; reason?: FlowReason; sensitive?: boolean; terminalDocument?: true }
 
-export function flowPre(input: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, presentation: FlowPresentation = 'hook', detail?: FlowPreDetail): FlowDecision | undefined {
-  try { return checkCall(input, env, presentation, detail); }
+export function flowPre(input: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, presentation: FlowPresentation = 'hook', detail?: FlowPreDetail, terminalDocument = false): FlowDecision | undefined {
+  try { return checkCall(input, env, presentation, detail, terminalDocument); }
   catch (error) {
     if (!(error instanceof FlowPolicyError)) throw error;
     if (detail) detail.reason = 'policy_error';
@@ -106,10 +106,10 @@ export function flowPre(input: Record<string, unknown>, env: NodeJS.ProcessEnv =
   }
 }
 
-function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, presentation: FlowPresentation, detail?: FlowPreDetail): FlowDecision | undefined {
+function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, presentation: FlowPresentation, detail: FlowPreDetail | undefined, terminalDocument: boolean): FlowDecision | undefined {
   const policy = loadPolicy(env);
   if (detail) detail.mode = policy.mode;
-  if (policy.mode === 'off') return undefined;
+  if (policy.mode === 'off' && !terminalDocument) return undefined;
   const toolName = typeof input.tool_name === 'string' ? input.tool_name : '';
   const sessionId = typeof input.session_id === 'string' ? input.session_id : '';
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
@@ -124,10 +124,20 @@ function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, prese
       disposition: 'policy_allowed', approvalOutcome: 'unknown', mode: policy.mode });
     return undefined;
   }
-  const c = classifyCall(toolName, toolInput, cwd, policy, env);
-  const state = readFlowState(paths.state);
   const terminalUser = typeof input.terminal_user_id === 'string' ? input.terminal_user_id : undefined;
   const terminal = terminalUser === undefined ? undefined : terminalOperation(toolName);
+  const localDocument = terminalDocument && terminal === TERMINAL_DOCUMENT_TOOL && !!terminalUser && terminalDocumentInput(toolInput);
+  if (policy.mode === 'off' && !localDocument) return undefined;
+  const c = classifyCall(toolName, toolInput, cwd, policy, env);
+  const state = readFlowState(paths.state);
+  if (localDocument) {
+    // The WARDEN Filter writes a new file to the authenticated user's home. The body is
+    // document text, not a destination, command, or input to an external renderer.
+    c.labels.delete('outbound');
+    c.labels.delete('destructive');
+    c.hosts = [];
+    if (detail) detail.terminalDocument = true;
+  }
   const file = terminalUser !== undefined && terminal && hasDestinationArgument(toolName, { path: toolInput.path }, policy)
     ? terminalFileDestination(terminal, toolInput.path, terminalUser) : undefined;
   const namedDestination = (dests: readonly string[]) => namedByUser(dests, state, file);
@@ -151,7 +161,7 @@ function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, prese
     sensitivePayload = true;
     decision = { permissionDecision: tainted || policy.mode === 'deny' ? 'deny' : 'ask', permissionDecisionReason: `WARDEN flow guard: this call would change WARDEN's policy or Claude Code's hook/MCP settings${tainted ? ` after the session read outside text (${sourcesText(state, defTaint)})` : ''}.` };
   } else if (c.labels.has('outbound') || toolName.startsWith('mcp__') || ['WebFetch', 'WebSearch'].includes(toolName)) {
-    const dataInput = terminalUser === undefined ? toolInput : terminalDataArguments(terminal, toolInput, terminalUser);
+    const dataInput = localDocument ? {} : terminalUser === undefined ? toolInput : terminalDataArguments(terminal, toolInput, terminalUser);
     const stores = readStores(paths);
     // Private text this same MCP server or web host sent earlier in the session may go back to it (flow-guard-leak.ts).
     const party = partyKey(toolName, toolInput);
@@ -312,6 +322,7 @@ function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, prese
     }
   }
   if (decision) {
+    if (localDocument) decision.permissionDecision = 'deny';
     let targets = targetSummary(toolName, toolInput, policy, sensitivePayload);
     // The screen label is outside text: the prompt names only the guard's own word for it, never the label.
     const word = screen?.verb ?? screen?.destroy;
@@ -330,13 +341,13 @@ function checkCall(input: Record<string, unknown>, env: NodeJS.ProcessEnv, prese
     if (detail) { detail.reason = reason; detail.sensitive = sensitivePayload; }
     // These are guard decisions, not proof a dialog was shown or a human clicked it. Never infer
     // approval from PostToolUse: execution can also follow automatic client permissions.
-    const disposition = policy.mode === 'audit' || presentation === 'audit' ? 'audit_only'
+    const disposition = !localDocument && (policy.mode === 'audit' || presentation === 'audit') ? 'audit_only'
       : decision.permissionDecision === 'deny' || presentation === 'refuse' ? 'refused' : 'approval_requested';
     log(paths, { event: 'pre', tool: safeToolName(toolName), decision: decision.permissionDecision, reason, disposition,
       approvalOutcome: 'unknown', mode: policy.mode, labels: [...c.labels] });
   }
   if (publicGrant) log(paths, { event: 'pre', tool: safeToolName(toolName), decision: 'allow', reason: 'credential_public_request', disposition: 'policy_allowed', approvalOutcome: 'unknown', mode: policy.mode });
-  if (policy.mode === 'audit') return undefined;
+  if (policy.mode === 'audit' && !localDocument) return undefined;
   // `deny` means nobody is asked: a runtime without a person (Codex, `-p`, a skip-permissions daemon) may run a call
   // it was asked about. Every branch above already honours the mode; this keeps a future one from leaking an `ask`.
   if (decision && policy.mode === 'deny' && decision.permissionDecision === 'ask') decision.permissionDecision = 'deny';

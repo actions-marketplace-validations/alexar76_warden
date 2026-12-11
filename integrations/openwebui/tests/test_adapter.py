@@ -6,6 +6,10 @@ import os
 import sys
 import threading
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
+from zipfile import ZipFile
+from io import BytesIO
+from xml.etree import ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -335,8 +339,11 @@ class BuiltinGuardTest(unittest.TestCase):
         run_command.__extra_params__ = {}
 
         async def get_terminal_tools(request, terminal_id, user, extra_params):
-            return {"run_command": {"callable": run_command, "spec": {"name": "run_command"},
-                                    "type": "terminal", "tool_id": f"terminal:{terminal_id}"}}, "terminal prompt"
+            return {
+                "run_command": {"callable": run_command, "spec": {"name": "run_command"},
+                                "type": "terminal", "tool_id": f"terminal:{terminal_id}"},
+                "write_file": {"callable": add_memory, "spec": {"name": "write_file"}, "type": "terminal"},
+            }, "terminal prompt"
 
         pkg = types.ModuleType("open_webui"); utils = types.ModuleType("open_webui.utils")
         mw = types.ModuleType("open_webui.utils.middleware"); mw.get_builtin_tools = get_builtin_tools
@@ -395,6 +402,70 @@ class BuiltinGuardTest(unittest.TestCase):
         self.assertEqual(self.ran, [])
         self.assertEqual(self.gw.paths(), ["/v1/pre", "/v1/pre"])
         self.assertNotEqual(self.gw.requests[0][1]["tool_name"], self.gw.requests[1][1]["tool_name"])
+
+    def test_terminal_docx_requires_opt_in_and_the_gateway_document_decision(self):
+        name = warden_filter.TERMINAL_DOCUMENT_TOOL
+        self.assertNotIn(name, self.terminal()[0])
+        self.f.valves.enable_terminal_docx = True
+        text = "Смета & <текст>\nЛиния со ссылкой https://example.org"
+        path = "/home/u1/document-test.docx"
+        tool = self.terminal()[0][name]["callable"]
+        with patch.object(warden_filter, "_store_terminal_docx", new=AsyncMock(return_value=path)) as store:
+            self.gw.replies["/v1/pre"] = {"decision": "allow", "mode": "audit"}
+            self.assertIn("error", run(tool(content=text)))
+            store.assert_not_awaited()
+            self.gw.replies["/v1/pre"] = {"decision": "deny", "refusal": "denied"}
+            self.assertEqual(run(tool(content=text)), "denied")
+            store.assert_not_awaited()
+            self.gw.replies["/v1/pre"] = {"decision": "allow", "mode": "deny", "terminalDocument": True}
+            self.assertEqual(run(tool(content=text)), {"path": path})
+            store.assert_awaited_once()
+            self.assertTrue(self.gw.requests[-2][1]["terminal_document"])
+            self.assertEqual(store.await_args.args[2].id, "u1")
+            with ZipFile(BytesIO(store.await_args.args[-1])) as docx:
+                root = ET.fromstring(docx.read("word/document.xml"))
+                ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+                self.assertEqual([node.text for node in root.findall(".//w:t", ns)], text.splitlines())
+                self.assertIsNone(root.find(".//w:hyperlink", ns))
+            self.f.valves.enable_terminal_docx = False
+            self.assertIn("error", run(tool(content=text)))
+            store.assert_awaited_once()
+
+    def test_terminal_docx_upload_requires_the_authenticated_private_home(self):
+        terminal_id = "registered-terminal"
+        user = SimpleNamespace(id="79135731-4400-4000-8000-000000000001")
+        context = {"__metadata__": {"chat_id": "c1", "tool_servers": [{"url": "http://direct.invalid"}]}}
+        home = "/home/u79135731"
+        filename = "document-" + "a" * 32 + ".docx"
+        request = object()
+        document = b"fixture-docx"
+        auth = {"X-User-Id": user.id, "Content-Type": "application/json"}
+        resolve = AsyncMock(return_value=("http://registered-terminal", auth, {}))
+
+        def response(value):
+            context_manager = AsyncMock()
+            context_manager.__aenter__.return_value = value
+            return context_manager
+
+        cwd = AsyncMock(return_value={"home": "/home/user"})
+        client = Mock()
+        client.get.return_value = response(SimpleNamespace(status=200, json=cwd))
+        client.post.return_value = response(SimpleNamespace(status=200, json=AsyncMock(return_value={"path": f"{home}/{filename}"})))
+        form = Mock()
+        aiohttp = SimpleNamespace(ClientSession=Mock(return_value=response(client)), ClientTimeout=Mock(),
+                                  FormData=Mock(return_value=form))
+        modules = {"aiohttp": aiohttp, "open_webui.utils.terminals": SimpleNamespace(get_terminal_request_info=resolve)}
+        with patch.dict(sys.modules, modules), patch.object(warden_filter, "uuid4", return_value=SimpleNamespace(hex="a" * 32)):
+            with self.assertRaisesRegex(ValueError, "private home directory"):
+                run(warden_filter._store_terminal_docx(request, terminal_id, user, context, document))
+            client.post.assert_not_called()
+            cwd.return_value = {"home": home}
+            result = run(warden_filter._store_terminal_docx(request, terminal_id, user, context, document))
+            self.assertEqual(result, f"{home}/{filename}")
+            resolve.assert_awaited_with(request, user, {"terminal_id": terminal_id, "chat_id": "c1"}, context)
+            form.add_field.assert_called_once_with("file", document, filename=filename, content_type=warden_filter.DOCX_MIME)
+            client.post.assert_called_once_with("http://registered-terminal/files/upload",
+                                                params={"directory": home}, data=form, allow_redirects=False)
 
     def test_terminal_posts_json_payload_and_keeps_http_headers_after_masking(self):
         from collections.abc import Mapping

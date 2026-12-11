@@ -5,6 +5,9 @@
 - The gateway refuses integrated Open Terminal calls that would restore a masked credential into
   tool arguments, including in `audit`. It returns `mask_scope` before the tool runs. Calls without
   credential restoration still follow the configured flow policy.
+- Open WebUI operators can enable `enable_terminal_docx` on the Filter. Its document tool creates a new DOCX
+  from plain text in the authenticated user's Open Terminal home. The gateway checks credentials and
+  gates this operation separately from commands, so local document text can include private data in `deny`.
 
 ## 0.43.1 — 2026-12-10 (Open Terminal commands and audit diagnostics)
 

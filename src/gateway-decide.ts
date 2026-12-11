@@ -48,6 +48,8 @@ export interface PreAnswer {
   resolution?: 'approved' | 'policy' | 'audit';
   /** Audit mode only: the reason code the call would have been refused with in `ask` or `deny`. */
   wouldRefuse?: string;
+  /** The gateway recognized and checked the Filter's fixed DOCX operation. */
+  terminalDocument?: true;
   mode: string;
 }
 
@@ -367,7 +369,7 @@ export class Decider {
 
   /** Before a call. `allow` runs it; `deny` refuses it; `ask` refuses it until the code is approved. */
   /** `bind` replaces the argument digest an approval is tied to (the OpenAPI proxy binds the exact request). */
-  pre(who: Who, server: string, tool: string, args: Record<string, unknown>, bind?: string): PreAnswer {
+  pre(who: Who, server: string, tool: string, args: Record<string, unknown>, bind?: string, terminalDocument = false): PreAnswer {
     const { name, input } = guardCall(server, tool, args);
     const hash = bind ?? argsHash(args);
     const detail: FlowPreDetail = {};
@@ -378,7 +380,8 @@ export class Decider {
       session = this.session(who);
       this.expired(session, who);
       this.unreported(session, who);
-      d = flowPre({ session_id: session, tool_name: name, tool_input: input, cwd: this.cwd, ...terminal }, this.env, 'hook', detail);
+      d = flowPre({ session_id: session, tool_name: name, tool_input: input, cwd: this.cwd, ...terminal }, this.env, 'hook', detail,
+        terminalDocument && server === 'builtin' && !!who.chat);
     } catch (e) {
       if (e instanceof GatewayError) throw e;
       const reason = e instanceof FlowPolicyError ? 'policy_error' : 'guard_error';
@@ -392,7 +395,8 @@ export class Decider {
       // In audit the flow guard still names the rule that would have refused the call: say so, the pilot counts these.
       const would = mode === 'audit' && detail.reason ? { wouldRefuse: detail.reason } : {};
       this.note(session, who, { tool: safeToolName(name), decision: 'allow', ...(mode === 'audit' ? { resolution: 'audit' } : {}), ...would });
-      return { decision: 'allow', mode, ...(mode === 'audit' ? { resolution: 'audit' as const } : {}), ...would };
+      return { decision: 'allow', mode, ...(mode === 'audit' ? { resolution: 'audit' as const } : {}), ...would,
+        ...(detail.terminalDocument ? { terminalDocument: true as const } : {}) };
     }
     const reason = detail.reason;
     if (d.permissionDecision === 'deny') {
