@@ -23,7 +23,7 @@ function client(options: { wrap?: boolean; production?: boolean; approve?: boole
   const dir = mkdtempSync(join(tmpdir(), 'warden-native-')); dirs.push(dir);
   const target = options.production ? production : binary;
   const p = options.wrap ? spawn(process.execPath, [join(root, 'dist/mcp-server.js'), 'wrap', '--id', 'native-test', '--state-dir', join(dir, 'pins'), '--flow', 'native', '--screen-read', 'screenshot', '--screen-atomic', '--', target, '--demo'],
-    { env: { ...process.env, WARDEN_STATE_DIR: join(dir, 'flow'), WARDEN_FLOW_SESSION: 'native-integration', WARDEN_FLOW_POLICY: join(dir, 'none.json'), WARDEN_FLOW_MODE: '' }, stdio: 'pipe' })
+    { env: { ...process.env, WARDEN_STATE_DIR: join(dir, 'flow'), WARDEN_FLOW_SESSION: 'native-integration', WARDEN_FLOW_POLICY: '', WARDEN_FLOW_MODE: '' }, stdio: 'pipe' })
     : spawn(target, ['--demo'], { stdio: 'pipe' });
   children.push(p);
   const messages: any[] = [], asked: any[] = [], pending = new Map<any, (v: any) => void>(); let seq = 0, buf = '', stderr = '';
@@ -73,7 +73,7 @@ const stats = async (c: ReturnType<typeof client>) => (await c.request('test/sta
 describe('native AppKit target-side integration (real macOS window; no global input)', () => {
   it('matches the shared stamp and invokes the retained native handler exactly once on the main thread', async () => {
     const c = client(); await c.initialize();
-    expect((await stats(c))).toMatchObject({ count: 0, mainThread: true, windowVisible: true });
+    expect(await stats(c)).toMatchObject({ count: 0, mainThread: true, windowVisible: true, canBecomeKey: false, isKeyWindow: false });
     const p = await prepare(c), r = await commit(c, p);
     expect(atomicScreenReceipt(r.result, p).status).toBe('committed'); expect((await stats(c)).count).toBe(1);
     expect((await commit(c, p)).result).toMatchObject({ status: 'refused', reason: 'unknown' }); expect((await stats(c)).count).toBe(1);
@@ -83,6 +83,12 @@ describe('native AppKit target-side integration (real macOS window; no global in
     const b = read.result.structuredContent.elements[0].bounds;
     const a = { name: 'click', arguments: { x: b.x + b.width / 2, y: b.y + b.height / 2 } };
     const p = await prepare(c, a); expect((await commit(c, p, a)).result.status).toBe('committed'); expect((await stats(c)).count).toBe(1);
+  });
+  it('returns stale when the first responder changes after prepare', async () => {
+    const c = client(); await c.initialize(); const p = await prepare(c);
+    expect((await c.request('test/change', { kind: 'untracked-focus' })).result).toEqual({ focused: true });
+    expect((await commit(c, p)).result).toMatchObject({ status: 'refused', reason: 'stale' });
+    expect((await stats(c)).count).toBe(0);
   });
   it.each(['title', 'identity', 'handler', 'bounds', 'window', 'disabled', 'hidden', 'close', 'replace-object', 'overlay', 'aba', 'semantic', 'untracked-title'])('refuses native %s drift with zero handler invocations', async kind => {
     const c = client(); await c.initialize(); const p = await prepare(c);

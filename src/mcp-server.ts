@@ -80,6 +80,7 @@ const USAGE = `Usage: warden-mcp [command] [options]
   scan              vet every server your MCP clients start: warden-mcp scan [CONFIG...]  (--help)
   wrap              stdio proxy in front of one server: warden-mcp wrap --id ID -- command [args]
   pins              review a wrapped server's definitions: warden-mcp pins status|approve|revoke --id ID
+  approver          a key that signs approvals, so a run with --approvers knows who admitted a tool set (--help)
   declare           declare an operator-trusted server: warden-mcp declare --help
   interceptor       MCP Interceptor Server (experimental): validates tools/list for a client or gateway (--help)
   hook              Claude Code hook (session-start|pre-tool-use|post-tool-use|user-prompt-submit|stop)
@@ -102,6 +103,11 @@ async function entry(): Promise<void> {
   if (process.argv[2] === 'task') {
     const code = await (await import('./task-cli.js')).runTaskCli(process.argv.slice(3));
     stdout.write('', () => process.exit(code));
+    return;
+  }
+  if (process.argv[2] === 'approver') {
+    try { process.exitCode = await (await import('./approver.js')).runApproverCli(process.argv.slice(3)); }
+    catch (err) { stderr.write(`${err instanceof Error ? err.message : String(err)}\n`); process.exitCode = 2; }
     return;
   }
   if (process.argv[2] === 'declare') {

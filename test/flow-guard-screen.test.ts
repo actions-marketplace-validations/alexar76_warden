@@ -24,7 +24,7 @@ function session(env: NodeJS.ProcessEnv, cwd = '/work/proj') {
     post: (tool: string, input: Record<string, unknown>, response: unknown) => call('post', tool, input, response),
   };
 }
-const envFor = (extra: Record<string, string> = {}) => ({ ...process.env, WARDEN_STATE_DIR: join(tmp(), 'state'), WARDEN_FLOW_POLICY: join(tmp(), 'none.json'), WARDEN_FLOW_MODE: '', ...extra });
+const envFor = (extra: Record<string, string> = {}) => ({ ...process.env, WARDEN_STATE_DIR: join(tmp(), 'state'), WARDEN_FLOW_POLICY: '', WARDEN_FLOW_MODE: '', ...extra });
 const withPolicy = (policy: unknown) => { const p = join(tmp(), 'policy.json'); writeFileSync(p, JSON.stringify(policy)); return envFor({ WARDEN_FLOW_POLICY: p }); };
 const PIXELS = { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' };
 const screen = (text: string) => ({ content: [PIXELS, { type: 'text', text }] });

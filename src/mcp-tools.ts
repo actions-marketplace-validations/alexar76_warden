@@ -462,7 +462,7 @@ export const MCP_TOOLS: McpToolDef[] = [
       "Return the in-force static-scan ruleset: version, digest, and every rule's code, severity, tier (block vs advise), surfaces (name / description / inputSchema / title / outputSchema / annotations / metadata), optional regex source, and named guards. A recorded verdict is only reproducible together with this identity.\n\n" +
       "When to use: explain a finding code, confirm the current ruleset version and digest, or re-run a scan with the same table. include_source=true adds the regex source and flags for an independent re-implementation.\n\n" +
       "When NOT to use: evaluating a live tools/list (static_scan_tools or vet_mcp_server — those apply the table). This tool does not scan anything.\n\n" +
-      "Behaviour: local snapshot of the compiled rule table, no network, no mutation. Digest is sha256 over the RFC 8785 form of {version, fold, rules} (each rule carries its `raw` flag).\n\n" +
+      "Behaviour: local snapshot of the compiled rule table, no network, no mutation. Digest is sha256 over the RFC 8785 form of {version, fold, code, rules} (each rule carries its `raw` flag; `code` is the hash of the scanning code, so a guard change moves the digest).\n\n" +
       "Returns the ruleset object. Example: list_scan_rules({ include_source: false }).",
     annotations: {
       title: "List the published WARDEN static-scan rule table",
@@ -486,11 +486,12 @@ export const MCP_TOOLS: McpToolDef[] = [
     outputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["version", "fold", "digest", "rules"],
+      required: ["version", "fold", "code", "digest", "rules"],
       properties: {
         version: { type: "string", description: "Monotonic ruleset version." },
         fold: { type: "string", description: "Identity of the text normalisation applied before a non-raw rule is matched." },
-        digest: { type: "string", description: "sha256-<base64> of the canonical rule table (preimage {version, fold, rules})." },
+        code: { type: "string", description: "sha256-<base64> of the scanning code (guards, their helpers, the fold), comments and whitespace removed: the part of the rules a regex cannot show." },
+        digest: { type: "string", description: "sha256-<base64> of the canonical rule table (preimage {version, fold, code, rules})." },
         rules: {
           type: "array",
           items: {
@@ -524,7 +525,7 @@ const vetProps = MCP_TOOLS[0]!.inputSchema.properties as Record<string, unknown>
 
 const PIN_SCHEMA = {
   type: "object",
-  description: "A stored approval: serverId, toolsHash, identityHash, approvalMode (operator | automatic), toolNames, the approved tool definitions and approvedAt.",
+  description: "A stored approval: serverId, toolsHash, identityHash, approvalMode (operator | automatic), toolNames, the approved tool definitions, approvedAt and, when an approver signed it, approval { v, by, keyId, signature }.",
 } as const;
 
 const SERVER_INFO = {
@@ -576,7 +577,7 @@ MCP_TOOLS.push(
             properties: {
               added: { type: "integer" }, removed: { type: "integer" }, changed: { type: "integer" },
               numbersOnly: { type: "integer", description: "Changed tools whose every change is digits, separators or whitespace. Still a change: a number can be a limit." },
-              changes: { type: "array", items: { type: "object" }, description: "Per tool: kind (added | removed | changed) and, for a changed tool, every changed value with its path, before, after and, for text, a word diff." },
+              changes: { type: "array", items: { type: "object" }, description: "Per tool: kind (added | removed | changed) and, for a changed tool, every changed value with its path, before, after and, for text, a word diff; `hints` lists behaviour hints whose effective value moved (direction widens or narrows), and `hintsAlone` is true when nothing else in that tool changed." },
             },
           }, { type: "null" }],
           description: "What changed since the stored approval, field by field; null when nothing is stored.",
@@ -602,7 +603,7 @@ MCP_TOOLS.push(
       "Store an operator approval for exactly the tool definitions and launch identity the operator reviewed, so later vet_mcp_server calls treat them as approved and report any change as drift. The server must still pass every WARDEN gate; an approval cannot override a block.\n\n" +
       "When to use: after a human reviewed the output of status_mcp_server and agreed. Pass back the currentToolsHash, currentIdentityHash and previousRevision it returned; if the payload or the stored approval changed in the meantime, the call is refused and the review must be repeated.\n\n" +
       "When NOT to use: on your own initiative or to make a blocked server pass (the gates run again and the call fails); to remove an approval (revoke_mcp_server); to look at the stored state (status_mcp_server).\n\n" +
-      "Behaviour: writes one file in the local state directory and replaces any earlier approval for this server id. Refused unless the operator started this process with WARDEN_ALLOW_PIN_CHANGES=1. No network; never starts the target server. Repeating the same call is refused because the revision it names is no longer current.\n\n" +
+      "Behaviour: writes one file in the local state directory and replaces any earlier approval for this server id. Refused unless the operator started this process with WARDEN_ALLOW_PIN_CHANGES=1. No network; never starts the target server. Repeating the same call is refused because the revision it names is no longer current. The approval it stores carries no approver signature, so a wrap or scan run with --approvers does not accept it; a signed approval is made outside the agent (warden-mcp pins approve --approver-key).\n\n" +
       "Returns { approved: true, pin }. Example: approve_mcp_server({ server, tools, reviewed_tools_hash: \"<currentToolsHash>\", reviewed_identity_hash: \"<currentIdentityHash>\", previous_pin_revision: null }).",
     annotations: { title: "Record an operator's approval of an MCP server", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     inputSchema: {
@@ -957,9 +958,9 @@ function listRules(args: Record<string, unknown>): Record<string, unknown> {
     }
     return row;
   });
-  // `fold` is the other preimage field: the identity of the text normalisation
-  // applied before a non-raw rule is matched. Preimage is {version, fold, rules}.
-  return { version: ruleset.version, fold: ruleset.fold, digest: ruleset.digest, rules };
+  // `fold` and `code` are the other preimage fields: the identity of the text normalisation applied before a
+  // non-raw rule is matched, and the hash of the scanning code. Preimage is {version, fold, code, rules}.
+  return { version: ruleset.version, fold: ruleset.fold, code: ruleset.code, digest: ruleset.digest, rules };
 }
 
 export function payloadTooLarge(args: unknown): boolean {

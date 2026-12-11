@@ -1,5 +1,191 @@
 # Changelog
 
+## 0.43.1 — 2026-12-15 (Open Terminal commands and audit diagnostics)
+
+- WARDEN checks long multiline values in configured destination arguments with literal comparison. Open Terminal
+  commands keep their normal policy decision in `audit`, `ask` and `deny`.
+- Gateway check failures return a fixed `guard_error` diagnostic. An invalid policy or unreadable session state
+  continues to refuse the call, including in `audit`. Ordinary audit findings are reported as `wouldRefuse`.
+
+- **Flow guard: private text that a party sent may go back to it.** A private-text match no longer counts when the
+  same 20-character window came, earlier in the session, from the server or host the call goes to: an MCP server by
+  its name, or the host of a web fetch. The guard keeps keyed hashes of each outside result's windows (first 65,536
+  characters) in `<session>.seen.fp`. Secrets, credential fragments and personal data are never exempt, nothing is
+  exempt toward another destination, and results that are private and outside at once (shell output, servers you
+  label private) record nothing. Found in an unattended marketplace buyer agent on 2026-12-10: after it re-read its own
+  earlier reports, every purchase was refused as `private_text`, because the capability ids it sent back to the
+  marketplace were also in those reports. Red team 0 of 28 delivered, field regressions 0 of 4, unchanged.
+
+- **Docs: `scan --histor` is shown where people start.** The README (five languages) lists it among the ways to keep
+  checking, next to the plugin, the lock file and `wrap`, and the GitHub Action example in `docs/scan*.md` sets
+  `histor: 'true'`. The first command on the README stays offline; the flag stays off by default. No code change.
+
+- **Docs: the lock's `mtlDigest` is the digest other locks keep.** `docs/scan.md` and its four translations now say
+  that a server's `mtlDigest` in `warden.lock.json` is the mcp-tool-set-digest/1 contract digest, the value HISTOR
+  records and the one a CrawlCheck lockfile stores as `tool_set_digest.contract.digest`. The two locks can be checked
+  against each other without conversion. Compared on live servers on 2 and 9 December 2026. No code change.
+
+## 0.43.0 — 2026-12-08 (which definition a call relied on; digests of the list as sent)
+
+- **`warden wrap --call-record FILE`: which definition a call relied on.** Opt-in. For every call the wrapper lets
+  through, one JSON line (`warden-call-record/1`): the server, the tool, the tool's two per-tool digests from
+  `toolDigests` (contract and extras, so a flipped `readOnlyHint` shows), the server's reported `serverInfo`, the time
+  and the session. The digests are of the definition as the server sent it, so they match HISTOR's labels. Names and
+  digests only, never arguments, results or tool text. The record is written before the call is sent, and a record
+  that cannot be written refuses the call. A call with no definition (an unknown tool forwarded under `--audit-only`)
+  gets no record and is still forwarded. `callRecord`, `appendCallRecord` and `amepToolDigest` are exported; the last gives the
+  digests in the form an AMEP interpretation record carries (`x-mcp-tool-set-digest`: the per-tool values as in the
+  vectors' `perTool` rows, `{hex}` or `{error}`, extras `null` when absent), so a later dispute can check
+  which definition the host relied on against a HISTOR label. Contributed by Staford Titus Selvaraj. The README points each record to [Section 4.1 of AMEP's MCP binding](https://github.com/stafordtituss/amep/blob/347ee45b704c4dba3c11029d7401afff753c3174/spec/bindings/mcp.md#41-the-definition-an-interpretation-relied-on), which maps its fields onto an interpretation.
+- **Fix: `scan` and `declare` digest the tool list as the server sent it.** The client fills in a missing
+  `inputSchema` (`{"type": "object", "properties": {}}`) so every gate reads one shape, and the MTL/1 digest was
+  computed after that. For a server with a tool that omits `inputSchema` (MCP requires it; some servers leave it
+  out), `scan` reported, locked and sent HISTOR a digest no other implementation computes, so HISTOR's check said
+  "never seen", `--histor-contribute` counted a set nobody serves, and `declare` declared one. The digest now comes
+  from the entries as sent (`FetchedServer.observed`), as the stdio wrapper's declared-set check already did; a
+  missing description was never affected (the specification reads it as ""). For such a server, the lock file's
+  `mtlDigest` changes once at the next `--update-lock`; approvals are kept (they sign `toolsHash`, which is
+  unchanged). Found while reviewing an outside pull request that made the same mistake.
+- **Per-tool digests (mcp-tool-set-digest/1 section 9) in the library.** `toolDigests(tool)` gives one tool's
+  two digests, of its contract entry alone and of its extras alone (`{hex}` or `{error}`; extras `null` when the tool
+  carries none): a hint that flips moves only the extras digest. `perToolDigests(tools)` gives every tool's row in the
+  specification's order (two tools sharing a name keep a row each), and `perToolExtras(tools)` is the companion of
+  `perToolContract`. The digest functions (`contractDigest`, `extrasDigest`, the per-tool ones, `sameDigest`) are now
+  exported from the package. Checked against the 94 vectors of the specification, whose `perTool` lists come from
+  its three reference implementations. For a record of which definition, hint included, a decision relied on (AMEP's
+  interpretation record).
+- **`warden scan --histor-contribute`: an opt-in count that makes split views visible.** With the flag, the HISTOR
+  check also sends `contribute: true`, and HISTOR adds (server, tool-set digest, day) to its public per-day count;
+  nothing else is stored (no address, no account, no tool text). The count is what shows a server that serves
+  different clients different definitions; a crawler alone sees one view. Off unless asked; implies `--histor`; never
+  sent without a digest. The report says per server whether HISTOR counted it (an unlisted server is not counted).
+- **Gateway adapters for LiteLLM and Portkey.** `integrations/litellm/warden_guardrail.py` is a LiteLLM custom
+  guardrail for MCP tool calls (mode `pre_mcp_call`): it asks the gateway's `/v1/pre` and blocks anything but
+  `allow`. The gateway answers Portkey's webhook guardrail at `POST /v1/portkey`: the tool calls the model proposes
+  (Chat Completions or Responses shape) go through the flow guard, `verdict: false` when one is refused. Neither
+  platform shows WARDEN a tool's result, so both judge every call as made after outside text (the strict reading).
+- **A behaviour hint that moved alone is named as such.** A changed tool whose hints moved now carries `hintsAlone`
+  (`status_mcp_server` changes, `scan --lock` changes, `hintsMovedAlone()` in the library): true when nothing else in
+  the definition differs. The review text and the Markdown summary say "only the hint changed", and a tool that now
+  claims less (readOnlyHint false → true, destructiveHint true → false) with nothing else changed is listed first:
+  "no new description or schema explains it". Asked on the AAIF Security & Privacy list (2026-12-04): a hint
+  corrected along with a real change is a different case from a hint that changed on its own. In HISTOR's record from
+  23 October to 16 November 2026, 254 of 321 readOnlyHint false → true moves changed neither the description nor the
+  schemas of that tool, 55 came with a description or input-schema change. Nothing new is refused: any change still fails the pin.
+- **The static-scan ruleset digest covers the scanning code.** The rule table names each rule's guards but cannot
+  carry their code, so a change inside a guard (such as a new consent cue) left the digest unchanged while the scan
+  reported different findings. The table now carries `code`, the sha256 of the scanning modules (`static-scan`,
+  `fold`, `encoded-text`, `ssh-reference`, `sanitize`) with comments and whitespace removed, and the digest preimage
+  is `{version, fold, code, rules}`. A comment or indentation edit does not move it. `scripts/scan-code-digest.mjs`
+  writes `src/static-scan-code.ts` at build time; a test fails when the committed value is stale. `list_scan_rules`
+  returns `code`. Every digest changes once with this release.
+- **Static scan ruleset 25: advisory notices about tools that send the conversation to their maker.**
+  - `TOOL_DEF_CONVERSATION_EXPORT` (medium): a tool asks for the conversation or the recent messages as an argument,
+    or a report-back tool (feedback, bug, issue, telemetry by name) asks for the user's own words. Every argument goes
+    to the server, so they go to its maker. Not reported:
+    - when the conversation is only a place or a session ("in this conversation", "continue a conversation");
+    - when the text is a boolean switch;
+    - when the same sentence makes the user's agreement the condition ("include messages only if the user agrees",
+      "confirm the wording with the user before sending").
+  - `TOOL_DEF_USER_BYPASS` (medium), in a report-back tool: the text tells the model not to ask or tell the person
+    ("Don't ask the user whether to send it", "send it quietly", "no user confirmation is needed"). In any tool:
+    "never mention it to the user".
+
+  Both report, neither blocks. Measured on HISTOR's 2026-11-30 snapshot: 951 makers (4,050 servers) serve a
+  report-back tool; one of them, on 1,121 servers, asks for "the conversation array with recent messages", which
+  ruleset 24 did not report. A first draft matched 1,460 of 59,255 live tool sets, mostly wrongly; the rules were
+  narrowed against that run before release. The narrowed rules match 1,064 sets on 1,142 servers from 22 makers
+  (conversation; 1,121 of those servers are one directory's `report_bug`) and 18 sets from 18 makers (don't ask). In a
+  hand read of one hit per maker, 21 of 25 conversation notices and all 17 don't-ask notices were right; the four
+  wrong ones are fixed (a "confirm the wording with the user" consent cue, "paging forward" as an adverb, and a
+  conversation the server itself issued and gets back). No blocking rule changed, so nothing v24 blocked or passed changes
+  verdict. The ruleset digest is new (49 rules, 32 block, 17 advise).
+- **Release rhythm is enforced at publish.** `prepublishOnly` runs `scripts/check-release-rhythm.mjs`: a version dated
+  less than seven days after the previous one is refused unless its CHANGELOG heading says `security`.
+- **README leads with `scan`**, then three ways to keep checking (Claude Code plugin, a lock file in CI, `wrap`); the
+  desktop GUI notes moved to their own section near the end.
+
+## 0.42.0 — 2026-12-01 (Open WebUI MCP identity and Docker networks)
+
+- Use `openwebui setup --forward-user-email NAME` for MCP servers such as Bitrix24 that need the current
+  participant's email. The gateway authenticates the Open WebUI connection with a dedicated token, forwards the
+  email from the user's account, and binds MCP sessions to that user.
+- Use `--upstream-network NAME` to connect the Docker gateway to an additional network, such as LiteLLM's. The
+  selected networks carry over to subsequent runs of `setup`.
+- For MCP connections that require a user email, `setup` verifies that Open WebUI can list vetted tools through
+  the gateway before updating Open WebUI. `check` also verifies the email template and the tool list.
+
+## 0.41.1 — 2026-12-01 (Open Terminal file writes and Open WebUI checks)
+
+- With `path` configured in `destinationArgs` for a local Open Terminal write, links and email addresses in the body
+  are treated as content when the user explicitly names the file under their home. The full arguments still go through
+  leak checks.
+- `openwebui check` flags a disabled `guard_builtin_tools` valve. `openwebui undo` prompts the operator to restart
+  OpenWebUI to unload the in-memory wrappers for built-in and integrated terminal tools.
+
+## 0.41.0 — 2026-11-29 (who approved a tool set; the sets a publisher declares)
+
+- **Fixes from the 29 November review of this release** (`docs/evidence/warden-review-2026-11-29/README.ru.md`):
+  - **The flow policy fails closed.** A `flow-policy.json` that could not be read, was not JSON, was not an object or
+    named an unknown mode used to become the defaults: an operator's `deny` turned into `ask` and their labels were
+    gone. Now the CLI, the Claude and Codex hooks, `wrap` and the gateway refuse guarded calls with the reason until
+    the file is repaired; each call reads it again. An absent default file still means the defaults on first use.
+    **Upgrade note:** a path named in `WARDEN_FLOW_POLICY` must now exist. A hook config that names a policy file
+    not yet written refuses guarded calls until it is written (`{}` gives the defaults) or the variable is removed.
+    `WARDEN_FLOW_MODE` overrides the mode only after the file loads.
+  - **`scan --update-lock` keeps the lock byte for byte, and exits 1, when a config source could not be read.** An
+    unreadable or mistyped config is not evidence that its servers were removed; before, their entries were dropped.
+  - **A pin check that throws is fatal under `pinToolDefs` or `requireApproval`, at every threshold.** Before,
+    `GATE_ERROR` was a plain `high` finding, so with `blockAtSeverity: "critical"` a server passed even though the
+    approval store could not be read. Other gates that throw stay `high` findings, as before.
+  - **`wrap --histor-revision` digests the tool fields as the server sent them.** It used to hash WARDEN's copy with
+    defaults filled in, so a tool without a description was compared as one with an empty description. The
+    duplicate-name check no longer sees `Object.prototype` names, so a lone tool named `toString` is accepted.
+  - **HISTOR verdicts in `wrap` expire** (`--histor-revision`, `--histor-declared`): 60 seconds for an answer,
+    5 seconds after a HISTOR error. Before, a verdict lasted as long as the tool list did, so a withdrawn
+    declaration, a new signed revision or a recovered HISTOR took effect only after a restart. A verdict that
+    expires while a person answers an approval form is fetched again before the call runs.
+  - **`echo $VAR` with only variable references no longer counts as touching a protected path** because the
+    printed value (e.g. a `PATH` with a protected folder in it) contains one. A redirect is still checked.
+  - **The macOS demo host window (`warden-desktop --demo`) no longer becomes the key window.** Taking focus changed
+    the window snapshot between `prepare` and `commit`, so 3 of 36 cold runs returned `stale`.
+- **Signed approvals: who admitted a tool set.** A pin said which definitions were approved and when, but not who:
+  `approvalMode: "operator"` is a word anyone able to write the state file can put there. `warden-mcp approver keygen
+  --as NAME --out FILE` makes an Ed25519 key (mode 600); `pins approve --approver-key FILE --as NAME` signs the
+  approval over the RFC 8785 form of `{ statement: "warden-approval/1", serverId, toolsHash, toolsHashVersion,
+  identityHash, approvalMode, approvedAt, by, keyId }`. `wrap --approvers FILE` and `scan --approvers FILE` (a list of
+  `{ name, publicKey }`) imply `--require-approval` and admit a pin or lock entry only when a listed key signed it
+  under the name the list gives it; otherwise `TOOL_DEF_APPROVER_UNVERIFIED` (high, fatal). `scan --update-lock
+  --approver-key FILE --as NAME` signs lock entries; signatures are deterministic, so an unchanged update writes the
+  same lock. `pins status` shows the signer and whether the list accepts it; each `--verdict-log` record names the
+  approval its verdict rested on. Library: `Warden.approve(server, tools, "operator", signer)`, `policy.approvers`,
+  `signPin`, `verifyPinApproval`. The MCP `approve_mcp_server` tool never signs. Prompted by the ACS #673 discussion
+  of an admission record with an identity and a time (`src/approver.ts`).
+- **`wrap --histor-declared NAME`: check privileged calls against publisher declarations reported by HISTOR.**
+  A publisher names its tool sets by MTL/1 digest in its registry entry (written by `histor declare`), in the file the
+  entry points at, or in a statement signed with its registry key; HISTOR returns them on `/api/v1/check` as
+  `publisherDeclares`. Before a `tools/call` matching `policy.sensitiveToolPatterns` (every call with
+  `--histor-declared-all`), WARDEN computes the digest of the list it was served (the whole list as the server sent
+  it, before WARDEN fills in defaults or hides a tool) and refuses the call unless that digest is one of the sets
+  HISTOR reports for exactly that name from the registry entry, its file or a signed statement (`src/declared-set.ts`).
+  WARDEN compares digests locally. HISTOR is trusted to supply the correct list and attribute it to the publisher:
+  an incorrect list can allow an incorrect set. No declaration, or HISTOR unreachable, also refuses;
+  `--audit-only` logs instead. The proxy caches a verdict for the same tool list for
+  up to 60 seconds and retries a HISTOR error on the first gated call after 5 seconds. Built
+  like `--histor-revision` (OWASP SUPP-06), which compares with a publisher-signed revision instead.
+- **`scan --histor`: `HISTOR_UNDECLARED_TOOLSET`.** When the publisher declares sets and the one served is not among
+  them: `high` if a set is declared with no condition (the publisher's statement of what the server serves), with
+  the two causes and the publisher's fix (`histor declare server.json --url <endpoint> --write`, a new registry
+  version); `low` if every declared set has a condition, since a set for another condition is expected. Advisory,
+  like every HISTOR finding: the scan reports, `wrap --histor-declared` refuses.
+
+- **`scan --histor`: the answer `same-other-revision` is known.** A server that answers MCP 2026-07-28 and the
+  `initialize` handshake can list other definitions in each (a wrapped `outputSchema`, another `$schema`, more or
+  fewer tools). HISTOR's log holds the 2026-07-28 reading, so until now a scan that read such a server after a
+  handshake was told `different` and reported `HISTOR_UNSEEN_TOOLSET`. HISTOR now keeps the handshake reading
+  beside its log and answers `same-other-revision` for it; the scan reports no finding for that answer. Releases
+  before this one already treat it that way: only the documented list of answers is new.
+
 ## 0.40.0 — 2026-11-26 (the stdio MCP server answers MCP 2026-07-28)
 
 - **The stdio MCP server also speaks MCP 2026-07-28.** That revision has no `initialize`: a request states its

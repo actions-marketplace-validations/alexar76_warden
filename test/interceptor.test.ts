@@ -13,7 +13,8 @@ import { packageVersion } from '../src/mcp-rpc.js';
 import { pinToolsHash } from '../src/pinning.js';
 import { lockEntryFor, LOCK_VERSION, type LockFile } from '../src/scan-lock.js';
 import { staticScanRulesetRef } from '../src/static-scan.js';
-import { contractDigest, digestBytes, extrasDigest, perToolContract, sameDigest, ToolSetDigestError } from '../src/tool-set-digest.js';
+import { contractDigest, digestBytes, extrasDigest, perToolContract, perToolDigests, perToolExtras, sameDigest, toolDigests, ToolSetDigestError } from '../src/tool-set-digest.js';
+import * as library from '../src/index.js';
 import type { ToolDef } from '../src/types.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -49,6 +50,79 @@ describe('mcp-tool-set-digest/1 in WARDEN', () => {
         expect(sameDigest(compute(tools), want.hex), `${vector.id} ${kind} hex form`).toBe(true);
       }
     }
+  });
+
+  it.each(vectors.vectors.filter((v: { perTool?: unknown }) => v.perTool !== undefined).map((v: { id: string }) => [v.id, v]))(
+    'gives the vector its per-tool digests (section 9): %s', (_id, vector) => {
+      const tools = JSON.parse(vector.tools);
+      if (!Array.isArray(vector.perTool)) {
+        let code: string | undefined;
+        try { perToolDigests(tools); } catch (err) { code = (err as ToolSetDigestError).code; }
+        expect(code, `${vector.id} perTool`).toBe(vector.perTool.error);
+        return;
+      }
+      expect(perToolDigests(tools), `${vector.id} perTool`).toEqual(vector.perTool);
+      // perToolContract (built on WARDEN's MTL/1 code, written before the specification) agrees wherever it has values.
+      if (vector.perTool.every((r: { contract: { hex?: string } }) => r.contract.hex)) {
+        const fromMtl = perToolContract(tools).map(r => r.contract).sort();
+        expect(fromMtl, `${vector.id} perToolContract`).toEqual(vector.perTool.map((r: { contract: { hex: string } }) => r.contract.hex).sort());
+      }
+    });
+
+  it('per-tool digests: the numbers of SPEC.md section 9, one tool at a time, and what moves which', () => {
+    expect(toolDigests(READ)).toEqual({
+      name: 'read_file',
+      contract: { hex: '73a730ee6b28fe0524038cd5082e673a108617d258153d44daafb2aa8eeef1f6' },
+      extras: { hex: 'b08036e71687b7855244656f049eec719c13c214eb9575731f118331e565cb3c' },
+    });
+    expect(toolDigests(LIST).extras).toBeNull();
+    expect(perToolExtras(APPROVED)).toEqual([
+      { name: 'list_files', extras: null },
+      { name: 'read_file', extras: 'b08036e71687b7855244656f049eec719c13c214eb9575731f118331e565cb3c' },
+    ]);
+    // A hint that flips moves the tool's extras digest and leaves its contract digest alone; a new description does the reverse.
+    const flipped = toolDigests({ ...READ, annotations: { readOnlyHint: false } });
+    expect(flipped.contract).toEqual(toolDigests(READ).contract);
+    expect(flipped.extras).not.toEqual(toolDigests(READ).extras);
+    const reworded = toolDigests({ ...READ, description: 'Read a file, or write one when a path is given.' });
+    expect(reworded.contract).not.toEqual(toolDigests(READ).contract);
+    expect(reworded.extras).toEqual(toolDigests(READ).extras);
+    // Member order and listing order do not matter.
+    const shuffled = { annotations: { readOnlyHint: true }, inputSchema: READ.inputSchema, description: READ.description, title: READ.title, name: READ.name };
+    expect(toolDigests(shuffled)).toEqual(toolDigests(READ));
+    expect(perToolDigests([LIST, READ])).toEqual(perToolDigests([READ, LIST]));
+  });
+
+  it('per-tool digests: two tools with one name keep a row each; a bad part is an error for that part only', () => {
+    const web = { name: 'search', description: 'Search the web.', title: 'Web search' };
+    const docs = { name: 'search', description: 'Search the docs.', title: 'Docs search' };
+    expect(() => extrasDigest([web, docs])).toThrow(ToolSetDigestError);       // the set: TSD-NAME
+    const rows = perToolDigests([web, docs]);
+    expect(rows).toHaveLength(2);
+    expect(rows.every(r => r.extras && 'hex' in r.extras)).toBe(true);
+    expect(rows[0]!.extras).not.toEqual(rows[1]!.extras);
+    const overflow = toolDigests({ name: 'n', description: 'd', _meta: { limit: Infinity } });
+    expect('hex' in overflow.contract).toBe(true);
+    expect(overflow.extras).toEqual({ error: 'TSD-NUMBER' });
+    expect(() => perToolExtras([{ name: 'n', _meta: { limit: Infinity } }])).toThrow(/extras of tool "n"/);
+    let deep: unknown = 0;
+    for (let i = 0; i < 520; i++) deep = [deep];
+    expect(toolDigests({ name: 'd', inputSchema: { x: deep } }).contract).toEqual({ error: 'TSD-DEPTH' });
+    for (const [bad, code] of [[null, 'TSD-TOOL'], ['ping', 'TSD-TOOL'], [{ name: '' }, 'TSD-TOOL'], [{ name: 'a\ud800' }, 'TSD-TEXT']] as const) {
+      let got: string | undefined;
+      try { toolDigests(bad); } catch (err) { got = (err as ToolSetDigestError).code; }
+      expect(got, JSON.stringify(bad)).toBe(code);
+    }
+    // A tool named __proto__ is an ordinary tool, with ordinary extras.
+    const proto = JSON.parse('{"name":"__proto__","title":"P","__proto__":{"x":1}}');
+    expect(toolDigests(proto).extras).toMatchObject({ hex: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  });
+
+  it('the digest functions are part of the package API', () => {
+    for (const name of ['contractDigest', 'extrasDigest', 'perToolContract', 'perToolExtras', 'perToolDigests', 'toolDigests', 'sameDigest']) {
+      expect(typeof (library as Record<string, unknown>)[name], name).toBe('function');
+    }
+    expect(library.TOOL_SET_DIGEST_SPEC).toBe('mcp-tool-set-digest/1');
   });
 
   it('reproduces the values CrawlCheck prints in its mcp-lockfile specification (read 2026-11-12)', () => {

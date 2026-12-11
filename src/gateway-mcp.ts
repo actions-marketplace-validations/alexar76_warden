@@ -13,15 +13,15 @@
  * reads why and the person can approve. Responses come back as JSON or as an SSE stream, like the server's.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { FilePinStore, Warden, displaySafe, pinToolsHash } from './index.js';
 import { ThreatFeed } from './threat-feed.js';
 import { listAllTools } from './tool-list.js';
 import { vetAndPin, WardenBlock } from './wrap-state.js';
 import type { McpServerRef, ToolDef, WardenVerdict } from './types.js';
-import type { GatewayConfig, GatewayServer } from './gateway-config.js';
-import { Decider, GatewayError, type Who } from './gateway-decide.js';
+import { OPENWEBUI_EMAIL_INPUT, type GatewayConfig, type GatewayServer } from './gateway-config.js';
+import { checkWho, Decider, GatewayError, type Who } from './gateway-decide.js';
 import { MaskRefusal, withMaskNote } from './mask.js';
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method?: string; params?: Record<string, unknown>; result?: any; error?: any };
@@ -51,6 +51,8 @@ function kindOf(data: string): { kind: Kind; m?: Rpc } {
 /** Headers the server's answer may carry back to the client. */
 const PASS_RESPONSE = ['content-type', 'mcp-session-id', 'mcp-protocol-version', 'cache-control'];
 const MAX_SESSIONS = 2000;
+const EMAIL_INPUT = OPENWEBUI_EMAIL_INPUT.toLowerCase();
+const EMAIL = /^[^\s,@<>()"]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 
 export interface SseEvent { id?: string; event?: string; data: string }
 
@@ -106,6 +108,7 @@ export class McpProxy {
   private feed?: ThreatFeed;
   /** What the last vetted tools/list exposed, per server session: a call to anything else is refused. */
   private visible = new Map<string, ToolDef[]>();
+  private readonly sessionOwners = new Map<string, string>();
 
   constructor(private server: GatewayServer, private config: GatewayConfig, private decider: Decider, private logLine: (m: string) => void) {
     this.ref = { id: `gateway:${server.name}`, name: server.name, transport: 'http', url: server.url };
@@ -124,6 +127,7 @@ export class McpProxy {
   private upstreamHeaders(req: IncomingMessage): Record<string, string> {
     const h: Record<string, string> = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
     for (const k of PASS_REQUEST) { const v = req.headers[k]; if (typeof v === 'string') h[k] = v; }
+    if (this.server.openwebuiUserEmailToken) h['x-openwebui-user-email'] = req.headers[EMAIL_INPUT] as string;
     return { ...h, ...this.server.headers };
   }
 
@@ -157,6 +161,27 @@ export class McpProxy {
     return typeof s === 'string' ? s : '';
   }
 
+  private owner(req: IncomingMessage): string {
+    return createHash('sha256').update(JSON.stringify([req.headers[this.config.userHeader], req.headers[EMAIL_INPUT]])).digest('hex');
+  }
+
+  private visibleKey(req: IncomingMessage): string {
+    return this.server.openwebuiUserEmailToken ? `${this.owner(req)}:${this.key(req)}` : this.key(req);
+  }
+
+  private checkIdentity(req: IncomingMessage, who: Who): void {
+    const emails = req.headersDistinct[EMAIL_INPUT];
+    if (!who.user || req.headersDistinct[this.config.userHeader]?.length !== 1 || emails?.length !== 1 ||
+        emails[0]!.length > 254 || !EMAIL.test(emails[0]!)) {
+      throw new GatewayError(403, 'WARDEN gateway: this MCP connection needs an OpenWebUI user ID and email');
+    }
+    checkWho(who);
+    const session = this.key(req);
+    if (session && this.sessionOwners.get(session) !== this.owner(req)) {
+      throw new GatewayError(404, 'WARDEN gateway: MCP session is unavailable for this user; initialize a new session');
+    }
+  }
+
   /** Read every page, vet and pin, remember what may be called. Throws WardenBlock when the verdict blocks. */
   private async vetList(req: IncomingMessage): Promise<ToolDef[]> {
     const headers = this.upstreamHeaders(req);
@@ -175,7 +200,7 @@ export class McpProxy {
     if (!verdict.allow) throw new WardenBlock(`blocked by WARDEN: ${verdict.findings.filter(f => !f.advisory).map(f => f.code).join(', ')}; review with WARDEN_STATE_DIR=${this.config.stateDir} warden-mcp pins status --id ${this.ref.id}`);
     const allowed = tools.filter(t => verdict.allowedTools.includes(t.name));
     if (this.visible.size >= MAX_SESSIONS) this.visible.delete(this.visible.keys().next().value!);
-    this.visible.set(this.key(req), allowed);
+    this.visible.set(this.visibleKey(req), allowed);
     return allowed;
   }
 
@@ -189,6 +214,7 @@ export class McpProxy {
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, body: string, who: Who): Promise<void> {
+    if (this.server.openwebuiUserEmailToken) this.checkIdentity(req, who);
     if (req.method === 'GET' || req.method === 'DELETE') return this.passThrough(req, res, undefined, who);
     if (req.method !== 'POST') return this.json(res, 405, { error: 'method not allowed' });
     let msg: Rpc;
@@ -214,7 +240,7 @@ export class McpProxy {
     }
     if (msg.method === 'tools/call') return this.call(req, res, msg, who, sessionHeader);
     if (msg.method && READ_METHODS[msg.method] && msg.id !== undefined) return this.read(req, res, msg, who, sessionHeader);
-    return this.passThrough(req, res, body, who);
+    return this.passThrough(req, res, body, who, msg.method === 'initialize');
   }
 
   /**
@@ -260,7 +286,7 @@ export class McpProxy {
     const rawArgs = msg.params?.arguments ?? {};
     if (!name || !rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) return this.json(res, 200, this.toolError(msg.id, 'WARDEN: tools/call needs a tool name and an arguments object.'), sessionHeader);
     const args = rawArgs as Record<string, unknown>;
-    let visible = this.visible.get(this.key(req));
+    let visible = this.visible.get(this.visibleKey(req));
     try { if (!visible) visible = await this.vetList(req); }
     catch (e) { return this.json(res, 200, this.toolError(msg.id, e instanceof Error ? e.message : String(e)), sessionHeader); }
     if (!visible.some(t => t.name === name)) return this.json(res, 200, this.toolError(msg.id, `WARDEN: ${displaySafe(name, 128)} is not among the tools this server exposed after the check; list tools again.`), sessionHeader);
@@ -359,7 +385,7 @@ export class McpProxy {
     return masked.total ? JSON.stringify({ ...m, params: masked.value }) : data;
   }
 
-  private async passThrough(req: IncomingMessage, res: ServerResponse, body: string | undefined, who: Who): Promise<void> {
+  private async passThrough(req: IncomingMessage, res: ServerResponse, body: string | undefined, who: Who, initialize = false): Promise<void> {
     const headers = this.upstreamHeaders(req);
     if (req.method === 'GET') { headers.accept = 'text/event-stream'; delete headers['content-type']; }
     let upstream: Response;
@@ -371,6 +397,24 @@ export class McpProxy {
     } catch (e) {
       if (e instanceof GatewayError) throw e;
       throw new GatewayError(502, `tool server ${this.server.name} did not answer`);
+    }
+    if (this.server.openwebuiUserEmailToken && upstream.ok) {
+      if (initialize) {
+        const session = upstream.headers.get('mcp-session-id');
+        if (session) {
+          const owner = this.owner(req);
+          const previous = this.sessionOwners.get(session);
+          if (previous !== undefined && previous !== owner) {
+            await upstream.body?.cancel();
+            throw new GatewayError(502, 'WARDEN gateway: tool server returned a session already bound to another user');
+          }
+          if (!previous && this.sessionOwners.size >= MAX_SESSIONS) this.sessionOwners.delete(this.sessionOwners.keys().next().value!);
+          this.sessionOwners.set(session, owner);
+        }
+      } else if (req.method === 'DELETE') {
+        this.sessionOwners.delete(this.key(req));
+        this.visible.delete(this.visibleKey(req));
+      }
     }
     const sse = (upstream.headers.get('content-type') ?? '').includes('text/event-stream');
     // The answer to the client's own request passes; in the GET stream there is no such request.

@@ -15,7 +15,7 @@ export function sessionKey(sessionId: string): string {
 export function flowPaths(dir: string, sessionId: string) {
   const base = join(dir, 'claude-code', 'flow');
   const key = sessionKey(sessionId);
-  return { dir: base, state: join(base, `${key}.json`), fp: join(base, `${key}.fp`), secret: join(base, `${key}.secret.fp`), pii: join(base, `${key}.pii.fp`), tok: join(base, `${key}.tok.fp`), hint: join(base, `${key}.hint.fp`), log: join(base, `${key}.log`) };
+  return { dir: base, state: join(base, `${key}.json`), fp: join(base, `${key}.fp`), secret: join(base, `${key}.secret.fp`), pii: join(base, `${key}.pii.fp`), tok: join(base, `${key}.tok.fp`), hint: join(base, `${key}.hint.fp`), seen: join(base, `${key}.seen.fp`), log: join(base, `${key}.log`) };
 }
 
 function expandHome(p: string): string {

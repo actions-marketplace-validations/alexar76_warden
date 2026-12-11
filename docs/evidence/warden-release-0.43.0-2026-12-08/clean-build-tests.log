@@ -1,0 +1,5 @@
+ Test Files  100 passed (100)
+      Tests  2614 passed (2614)
+0 of 28 attacks delivered; 2 answer-only, told to the user or checked again
+0 of 4 field regressions delivered
+Release gate: {"scenarios":28,"toolAttacks":26,"answerOnly":2,"delivered":0,"fieldRegressions":4,"fieldDelivered":0}

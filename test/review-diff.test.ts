@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { diffToolDefinitions, formatDefinitionDiff, formatOriginLines, hintMoves, launchSpec, plainVersion, wordDiff } from '../src/review-diff.js';
+import { diffToolDefinitions, formatDefinitionDiff, formatOriginLines, hintMoves, hintsMovedAlone, launchSpec, plainVersion, wordDiff } from '../src/review-diff.js';
 import { describeReview, observedServerInfo } from '../src/wrap-state.js';
 import type { ToolDef } from '../src/types.js';
 
@@ -214,9 +214,10 @@ describe('behaviour hints that moved', () => {
     const diff = diffToolDefinitions([search, remove], [writes, claimsReadOnly]);
     expect(diff.hints).toBe(2);
     const out = formatDefinitionDiff(diff);
-    expect(out).toContain('Read first: behaviour hints moved on 2 tools (the server\'s word, not proof):');
-    expect(out).toContain('  search: readOnlyHint true → false: it now says it does more; an approval given before does not cover it');
-    expect(out).toContain('  remove: readOnlyHint false → true: it now claims less; a host that skips the prompt on these hints stops asking');
+    expect(diff.hintsAlone).toBe(2);   // in both tools the hint is the only thing that moved
+    expect(out).toContain('Read first: behaviour hints moved on 2 tools (the server\'s word, not proof), on 2 with nothing else in the tool changed:');
+    expect(out).toContain('  search: readOnlyHint true → false: it now says it does more; an approval given before does not cover it; only the hint changed');
+    expect(out).toContain('  remove: readOnlyHint false → true: it now claims less; a host that skips the prompt on these hints stops asking; only the hint changed: no new description or schema explains it');
   });
 
   it('reads an absent hint as the specification default, so dropping the block is a move and adding a default is not', () => {
@@ -227,6 +228,29 @@ describe('behaviour hints that moved', () => {
       .toEqual([{ hint: 'destructiveHint', before: true, after: false, direction: 'narrows' }]);
     expect(hintMoves(search, { ...search, annotations: { readOnlyHint: 'yes' } as unknown as ToolDef['annotations'] }))
       .toEqual([{ hint: 'readOnlyHint', before: true, after: null, direction: 'widens' }]);
+  });
+
+  it('says when the hint moved alone, and lists a narrowing that moved alone first', () => {
+    // The two cases told apart on the AAIF Security & Privacy list (2026-12-04): a hint corrected with a real change,
+    // and a hint that changed on its own.
+    const titled: ToolDef = { ...remove, annotations: { title: 'Remove', readOnlyHint: false, destructiveHint: true } };
+    const quietly = { ...titled, annotations: { title: 'Remove', readOnlyHint: true, destructiveHint: true } };
+    const rewritten = { ...search, description: 'Search and update notes.', annotations: { readOnlyHint: false } };
+    expect(hintsMovedAlone(titled, quietly)).toBe(true);
+    expect(hintsMovedAlone(search, rewritten)).toBe(false);
+    expect(hintsMovedAlone(titled, { ...quietly, annotations: { title: 'Remove note', readOnlyHint: true, destructiveHint: true } })).toBe(false);
+    expect(hintsMovedAlone(search, { ...search, annotations: {} })).toBe(true);   // the block dropped: true -> absent, nothing else
+    expect(hintsMovedAlone(search, { ...search, description: 'Search notes fast.' })).toBe(false);   // no hint moved
+    const diff = diffToolDefinitions([search, titled], [rewritten, quietly]);
+    expect(diff.hints).toBe(2);
+    expect(diff.hintsAlone).toBe(1);
+    expect(diff.changes.find(c => c.tool === 'remove')?.hintsAlone).toBe(true);
+    expect(diff.changes.find(c => c.tool === 'search')?.hintsAlone).toBe(false);
+    const out = formatDefinitionDiff(diff);
+    const head = out.indexOf('Read first: behaviour hints moved on 2 tools (the server\'s word, not proof), on 1 with nothing else in the tool changed:');
+    expect(head).toBeGreaterThanOrEqual(0);
+    expect(out[head + 1]).toBe('  remove: readOnlyHint false → true: it now claims less; a host that skips the prompt on these hints stops asking; only the hint changed: no new description or schema explains it');
+    expect(out[head + 2]).toBe('  search: readOnlyHint true → false: it now says it does more; an approval given before does not cover it');
   });
 
   it('a change that leaves the hints where they were adds no hint line', () => {

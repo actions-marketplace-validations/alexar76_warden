@@ -12,7 +12,8 @@ import type {
   WardenVerdict,
 } from "./types.js";
 import { StaticScanGate, staticScanRulesetRef } from "./static-scan.js";
-import { PinningGate } from "./pinning.js";
+import { PinningGate, strictApproval } from "./pinning.js";
+import type { ApproverSigner } from "./approver.js";
 import { OriginGate } from "./origin.js";
 import { ThreatFeed, ThreatGate } from "./threat-feed.js";
 import { MalwareList, MalwareListGate } from "./malware-list.js";
@@ -31,6 +32,8 @@ export { inspectTools } from "./classifier.js";
 export type { ClassifierOptions, ClassifierInspection, ClassifierFinding } from "./classifier.js";
 export { PinningGate, canonicalToolsHash, tryCanonicalToolsHash, pinToolsHash, RFC8785_PIN_PREFIX, serverIdentityHash, UNCANONICAL_TOOLS_HASH } from "./pinning.js";
 export { FilePinStore } from "./pin-store.js";
+export { approvalStatement, approverKeyId, generateApproverKey, loadApproverKey, parseApprovers, readApprovers, signPin, verifyPinApproval, APPROVAL_STATEMENT } from "./approver.js";
+export type { ApproverSigner, ApprovalCheck } from "./approver.js";
 export { OriginGate } from "./origin.js";
 export { ThreatFeed, ThreatGate, DEFAULT_FEED_MAX_AGE_MS, FEED_CLOCK_SKEW_MS } from "./threat-feed.js";
 export { MalwareList, MalwareListGate, matchPackage, matchEntry, compareVersions } from "./malware-list.js";
@@ -44,11 +47,18 @@ export type { StaticScanRule, StaticScanRuleset } from "./static-scan.js";
 export type { ThreatFeedOptions } from "./threat-feed.js";
 export { silentLogger } from "./logger.js";
 export { displaySafe, DEFAULT_DISPLAY_MAX } from "./sanitize.js";
-export { describeHintMoves, diffToolDefinitions, formatDefinitionDiff, hintMoves, wordDiff } from "./review-diff.js";
+export { describeHintMoves, diffToolDefinitions, formatDefinitionDiff, hintMoves, hintsMovedAlone, wordDiff } from "./review-diff.js";
 export { hintContradictions, hintContradictionFindings } from "./hint-claims.js";
 export type { HintClaim, HintContradiction } from "./hint-claims.js";
 export type { DefinitionDiff, ToolChange, FieldChange, HintMove, WordOp } from "./review-diff.js";
 export { wildcardMatch } from "./glob.js";
+// mcp-tool-set-digest/1: the set digests and the per-tool digests of section 9, for comparing with someone else
+// (HISTOR's labels, an AMEP interpretation record) rather than with WARDEN's own pins.
+export { contractDigest, extrasDigest, extrasObject, perToolContract, perToolExtras, perToolDigests, toolDigests, digestBytes, sameDigest, ToolSetDigestError, TOOL_SET_DIGEST_SPEC } from "./tool-set-digest.js";
+export type { ToolDigests, PerToolValue } from "./tool-set-digest.js";
+// Call records: which definition, hint included, a call relied on (opt-in; names and digests only).
+export { callRecord, appendCallRecord, amepToolDigest, CALL_RECORD_TYPE, PER_TOOL_PROFILE } from "./call-record.js";
+export type { CallRecord } from "./call-record.js";
 export { checkAnswerConstraints } from "./flow-guard-constraints.js";
 export { createAnswerGate } from "./answer-gate.js";
 export type { AnswerGate, AnswerGateOptions, AnswerRule, AnswerRecord, AnswerScalar, AnswerCatalog, StructuredAnswer, AnswerGateCode, AnswerGateViolation, AnswerGateDecision, AnswerGateRequest, AnswerGateRunOptions, AnswerGateRunResult } from "./answer-gate.js";
@@ -135,6 +145,8 @@ export class Warden {
    */
   private normalizePolicy(policy: WardenPolicy): WardenPolicy {
     const valid: Severity[] = ["info", "low", "medium", "high", "critical"];
+    // An approvers list only means something if unsigned and automatic pins stop counting.
+    if (policy.approvers?.length) policy = { ...policy, requireApproval: true };
     if (valid.includes(policy.blockAtSeverity)) return { ...policy };
     const fallback: Severity = "high";
     this.log.warn(
@@ -156,22 +168,17 @@ export class Warden {
     return new Warden({ gates, policy: deps.policy, log: deps.log });
   }
 
-  /**
-   * Vet a server and its advertised tools. Runs every gate in order, short-
-   * circuiting only on a fatal gate result. A connection is blocked if any gate
-   * is fatal or any finding reaches policy.blockAtSeverity.
-   */
-  async vetLaunch(server: McpServerRef): Promise<WardenVerdict> {
-    // Tool hashes cannot be checked until tools/list. Do not compare them to [].
-    const gates = this.gates.filter((g) => !(g instanceof StaticScanGate)).map((g) =>
-      g instanceof PinningGate
-        ? { name: g.name, evaluate: g.evaluateLaunch.bind(g) }
-        : g,
-    );
-    return new Warden({ gates, policy: this.policy, log: this.log }).vet(server, []);
+  /** Before tools/list, check the launch identity without comparing advertised tools to an empty list. */
+  vetLaunch(server: McpServerRef): Promise<WardenVerdict> {
+    return this.evaluateGates(server, [], true);
   }
 
-  async vet(server: McpServerRef, tools: ToolDef[]): Promise<WardenVerdict> {
+  /** Vet a server and its advertised tools, stopping at the first fatal gate result. */
+  vet(server: McpServerRef, tools: ToolDef[]): Promise<WardenVerdict> {
+    return this.evaluateGates(server, tools, false);
+  }
+
+  private async evaluateGates(server: McpServerRef, tools: ToolDef[], launchOnly: boolean): Promise<WardenVerdict> {
     const findings: WardenFinding[] = [];
     const scores: number[] = [];
     let allow = true;
@@ -179,7 +186,8 @@ export class Warden {
     const blockThreshold = SEVERITY_RANK[this.policy.blockAtSeverity];
 
     for (const gate of this.gates) {
-      const result = await this.runGate(gate, server, tools, findings);
+      if (launchOnly && gate instanceof StaticScanGate) continue;
+      const result = await this.runGate(gate, server, tools, findings, launchOnly);
       findings.push(...result.findings);
       scores.push(clamp01(result.score));
 
@@ -228,28 +236,19 @@ export class Warden {
   }
 
   /**
-   * Run one gate, converting a thrown error into a blocking finding.
-   *
-   * A gate that crashed did not clear the server, so the honest result is a
-   * finding at `high` with a zero score — which blocks at the default threshold
-   * and, under a report-only policy (`blockAtSeverity: "critical"`), is reported
-   * without blocking, exactly like every other high-severity finding.
-   *
-   * Letting the exception escape instead was worse than it looks: `vet()`
-   * rejected, so the host got no verdict at all — not the findings the earlier
-   * gates had already produced, not the per-tool partition — and whether that
-   * ended in a blocked connection or an unhandled rejection was up to the host.
-   * A store with a full disk or a custom gate with a bug should not be able to
-   * decide that.
+   * Preserve earlier findings when a gate throws. A failed pin check is fatal
+   * whenever the operator requires drift protection or explicit approval.
    */
   private async runGate(
     gate: WardenGate,
     server: McpServerRef,
     tools: ToolDef[],
     prior: WardenFinding[],
+    launchOnly: boolean,
   ): Promise<WardenGateResult> {
     try {
-      const result = await gate.evaluate({ server, tools, prior: [...prior], policy: this.policy });
+      const input = { server, tools, prior: [...prior], policy: this.policy };
+      const result = launchOnly && gate instanceof PinningGate ? await gate.evaluateLaunch(input) : await gate.evaluate(input);
       // A third-party gate is not obliged to be well-behaved either.
       return {
         findings: Array.isArray(result?.findings) ? result.findings : [],
@@ -271,6 +270,7 @@ export class Warden {
           },
         ],
         score: 0,
+        fatal: gate instanceof PinningGate && (this.policy.pinToolDefs || strictApproval(this.policy)),
       };
     }
   }
@@ -279,13 +279,13 @@ export class Warden {
    * Record the user's approval: pin the current tool defs so future drift is
    * detected. Idempotent — re-approving just refreshes the snapshot.
    */
-  async approve(server: McpServerRef, tools: ToolDef[], approvalMode: "operator" | "automatic" = "operator"): Promise<void> {
+  async approve(server: McpServerRef, tools: ToolDef[], approvalMode: "operator" | "automatic" = "operator", signer?: ApproverSigner): Promise<void> {
     const pinning = this.gates.find((g): g is PinningGate => g instanceof PinningGate);
     if (!pinning) {
       this.log.warn("approve() called but no PinningGate in the chain; nothing to pin");
       return;
     }
-    await pinning.pin(server, tools, approvalMode);
+    await pinning.pin(server, tools, approvalMode, signer);
     this.log.info(`pinned tool defs for ${displaySafe(server.id)} (${tools.length} tools)`);
   }
 

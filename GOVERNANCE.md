@@ -36,6 +36,10 @@ We are looking for a second maintainer; see "Becoming a maintainer".
 - Releases are batched. Fixes land under `## Unreleased` in the CHANGELOG and ship together, at most about once a
   week; a security fix for a reported bypass may ship on its own. Three npm versions in four days (0.23.0 → 0.25.0)
   left docs and an operator's install instructions naming a version that never came out.
+  `prepublishOnly` enforces it since December 2026 (`npm run check:rhythm`): a version dated less than seven days
+  after the previous one is refused unless its CHANGELOG heading says `security`. Between 16 November and
+  1 December 2026 the rule was only written down, and 21 versions went out; each one made npm mirrors download
+  the package again, so the download count stopped meaning people.
 - Docs name only released versions. Before a release, write "the next release", not a number: a number is promised
   only once its `## X.Y.Z — date` heading is in the CHANGELOG. `npm run check:versions` (also part of `npm test`)
   fails on a reference to an unreleased or development version; `prepublishOnly` additionally requires every install

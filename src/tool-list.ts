@@ -29,7 +29,14 @@ export const SCAN_LIST_LIMITS: ListLimits = { maxTools: 4096, maxBytes: 16 * 102
  * definition the proxy would refuse is refused by the scanner too, and vice versa.
  */
 export async function listAllTools(requestPage: (cursor?: string) => Promise<ToolPage>, limits: ListLimits = WRAP_LIST_LIMITS): Promise<ToolDef[]> {
+  return (await readToolList(requestPage, limits)).tools;
+}
+
+/** Keep the validated wire objects alongside the defaults used by policy checks.
+ * Publisher signatures distinguish an omitted field from one sent with its default value. */
+export async function readToolList(requestPage: (cursor?: string) => Promise<ToolPage>, limits: ListLimits = WRAP_LIST_LIMITS) {
   const tools: ToolDef[] = [], names = new Set<string>(), cursors = new Set<string>();
+  const observed: Record<string, unknown>[] = [];
   let cursor: string | undefined, bytes = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
     const response = await requestPage(cursor), listed = response.result as { tools?: unknown; nextCursor?: unknown } | null;
@@ -45,9 +52,10 @@ export async function listAllTools(requestPage: (cursor?: string) => Promise<Too
         if (t[key] !== undefined && (!t[key] || typeof t[key] !== 'object' || Array.isArray(t[key]))) throw new Error(`Invalid MCP ${key}`);
       }
       names.add(t.name);
+      observed.push(t);
       tools.push({ ...t, name: t.name, description: (t.description as string | undefined) ?? '', inputSchema: (t.inputSchema as Record<string, unknown> | undefined) ?? { type: 'object', properties: {} } });
     }
-    if (listed.nextCursor === undefined) return tools;
+    if (listed.nextCursor === undefined) return { tools, observed };
     cursor = listed.nextCursor as string;
     if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) throw new Error('Invalid or repeated MCP next-page token');
     cursors.add(cursor);

@@ -301,6 +301,8 @@ Wrap 提问前读取基线，批准后重新验证工具定义并再次读取。
 
 请求现在显示工具、最多四个目标和原因。预览不包含消息正文、shell 代码、URL 的凭据/路径/查询参数以及识别出的敏感值。尚未跟踪每个目标的来源；指纹匹配也不能确定具体源文件，因此不再把最近读取的文件当作匹配来源。请在客户端检查完整调用。
 
+某一方在本会话中早先发来的私有文本，可以再发回给同一方。这里的“一方”指 MCP 服务器（按工具名中的服务器名）或网页请求所读取的主机。guard 为每个此类外部结果（前 65,536 个字符）的每个 20 字符窗口保存与该方绑定的哈希；如果同一窗口来自目标方，私有文本匹配不计入：对方本来就有这段文本。该例外只适用于普通私有文本，从不适用于密钥、凭据片段或个人数据；不会延伸到其他服务器或主机；同时属于私有和外部的结果（shell 输出、标记为私有的服务器）不会记录任何内容。2026-12-10 在一个无人值守的买家代理中发现：它通过 shell 重读了自己以前的报告，随后在 MCP 市场上的每次购买都被判为 `private_text`，因为它发回市场的能力 ID 和中心地址也出现在这些报告里。其他问题（例如未指明的目标）仍然适用。[详情](flow-guard.md#what-an-approval-request-explains)。
+
 本地 `event: "pre"` 日志新增 `reason` 和 `disposition`（`approval_requested`、`refused`、`audit_only`），不记录目标值或参数内容。`approvalOutcome` 保持 `unknown`：发出请求或随后收到工具结果，都不能证明有人确认。目前没有人工批准率；历史数据中的 39/97 是至少触发一次请求的任务比例。仅运行本地测试，未新增基准测试或测量确认疲劳。[详情](flow-guard.md#what-an-approval-request-explains)。
 
 ## 2026-10-18 审计后的行为
@@ -320,7 +322,7 @@ Wrap 提问前读取基线，批准后重新验证工具定义并再次读取。
 - 只改变回答的注入不会发出可拒绝的调用。自 2026-10-22 起，插件的 Stop 钩子会在本轮读过外部文本的回答下方加一行，列出这些来源；若其中有文本以指令口吻对助手说话，也会注明。如果回答连续重复了外部文本中对助手下指令那几句话里的 12 个规范化字符，钩子还会把回答退回给模型一次（`decision: block`），在用户读到之前对照用户的请求检查；用户只损失这次检查的时间。`answerNote`：`always`（默认）、`instruction`（只在这种情况下）或 `off`；插件之外请注册 `warden-mcp hook stop`。
 - 代理也记录 JSON-RPC 和工具错误；记录失败时不转发响应，现有会话状态损坏时阻止检查中的调用。
 
-已在 npm `0.17.0` 发布：`npx -y @aimarket/warden@0.40.0 hook pre-tool-use`；或从源码在 WARDEN 目录运行 `npm ci && npm run build`，然后使用 `node dist/mcp-server.js hook pre-tool-use`，并注册 prompt/post hooks。策略为 `~/.local/state/warden/flow-policy.json` 或 `WARDEN_FLOW_POLICY`；模式为 `ask`、`deny`、`audit`、`off`。当前配置示例见[英文页](flow-guard.md)。
+已在 npm `0.17.0` 发布：`npx -y @aimarket/warden@0.43.1 hook pre-tool-use`；或从源码在 WARDEN 目录运行 `npm ci && npm run build`，然后使用 `node dist/mcp-server.js hook pre-tool-use`，并注册 prompt/post hooks。策略为 `~/.local/state/warden/flow-policy.json` 或 `WARDEN_FLOW_POLICY`。首次使用时，默认文件不存在则使用 `ask`。显式指定的策略路径必须存在。若 WARDEN 无法读取该文件、无法将其解析为 JSON 对象或无法识别其模式，则在操作员修复策略之前拒绝工具调用。每次调用都会重新读取该文件。只有在策略成功加载后，`WARDEN_FLOW_MODE` 才会覆盖模式。模式为 `ask`、`deny`、`audit`、`off`。当前配置示例见[英文页](flow-guard.md)。
 
 代理命令：`node dist/mcp-server.js wrap --flow mail -- node mail-server.js`。同一会话的代理应共享一个新的 `WARDEN_FLOW_SESSION`。默认父进程 PID 不能关联不同启动器。代理看不到用户提示或客户端内置工具。需要确认的调用会在客户端提供 MCP elicitation 表单时通过表单询问（回答记入日志的 `approvalOutcome`），否则或使用 `--ask refuse` 时被拒绝。`trustedSources` 仅用于 WebFetch URL，不用于 MCP 参数中的任意链接。
 

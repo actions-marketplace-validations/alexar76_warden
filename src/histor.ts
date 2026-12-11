@@ -11,14 +11,16 @@
  * private server advertises. The answer is signed by the log and says `same`,
  * `different` (you were served something the log never saw: a targeted
  * definition, or a change the crawl has not reached yet), `previously-observed`
- * (a set the log saw earlier: stale or rolled back), or that the server is not
- * listed / not observed. When the set is one the publisher declares in its
+ * (a set the log saw earlier: stale or rolled back), `same-other-revision` (the
+ * server lists other definitions in MCP 2026-07-28 than after `initialize`, and
+ * this set is what the log's crawler read after a handshake: no finding), or
+ * that the server is not listed / not observed. When the set is one the publisher declares in its
  * registry entry, the answer says so in `declared`.
  */
 export const DEFAULT_HISTOR_URL = 'https://histor.modelmarket.dev';
 export const HISTOR_RESPONSE_BYTES = 256 * 1024;
 
-export type HistorMatch = 'same' | 'different' | 'previously-observed' | 'not-listed' | 'not-observed' | 'no-digest' | 'undigestible';
+export type HistorMatch = 'same' | 'different' | 'previously-observed' | 'same-other-revision' | 'not-listed' | 'not-observed' | 'no-digest' | 'undigestible';
 
 export interface HistorQuery {
   endpoint?: string;
@@ -27,10 +29,15 @@ export interface HistorQuery {
   name?: string;
   /** `sha256-<base64>` from {@link mtlToolSetDigest}. */
   toolSetDigest?: string;
+  /** Opt-in (`warden scan --histor-contribute`): add (server, digest, day) to HISTOR's public per-day count, the only
+   *  way a server that shows different clients different definitions becomes visible. Sent only with a digest. */
+  contribute?: boolean;
 }
 
 export interface HistorCheck {
   match: HistorMatch | string;
+  /** True when HISTOR counted this client's digest (the request asked to contribute and the server is listed). */
+  contributed?: boolean;
   note?: string;
   checkedAt?: string;
   issuer?: string;
@@ -60,6 +67,13 @@ export interface HistorCheck {
   declared?: { toolSetDigest?: string; toolCount?: number; when?: string; registryVersion?: string; firstDeclared?: string; lastDeclared?: string;
     /** `registry`: in the server.json itself; `url`: in the declaration file it points at, on the publisher's domain. */
     source?: string; url?: string };
+  /**
+   * The publisher declarations HISTOR reports for target.name, with provenance assigned by HISTOR.
+   * Sources are registry entries, linked files and publisher statements verified by HISTOR.
+   * When the request includes a digest, includesYours is HISTOR's membership calculation.
+   */
+  publisherDeclares?: { count?: number; includesYours?: boolean;
+    sets?: Array<{ toolSetDigest?: string; toolCount?: number; when?: string; source?: string; url?: string; registryVersion?: string; firstDeclared?: string; lastDeclared?: string }> };
   seenBefore?: unknown;
   patternScan?: unknown;
   classifier?: unknown;
@@ -106,12 +120,13 @@ export async function historCheck(base: string, query: HistorQuery, opts: Histor
   const root = new URL(base);
   if (root.protocol !== 'https:' && root.protocol !== 'http:') throw new HistorError('HISTOR URL must be http(s)');
   if (!query.endpoint && !query.package && !query.name) throw new HistorError('a HISTOR check needs an endpoint, a package or a name');
-  // Only these fields, ever. `tools` and `contribute` are deliberately not forwarded.
+  // Only these fields, ever. `tools` is never forwarded; `contribute` only when the user opted in and a digest goes too.
   const body: HistorQuery = {};
   if (query.endpoint) body.endpoint = query.endpoint;
   else if (query.package) body.package = query.package;
   if (query.name) body.name = query.name;
   if (query.toolSetDigest) body.toolSetDigest = query.toolSetDigest;
+  if (query.contribute === true && query.toolSetDigest) body.contribute = true;
   const url = new URL('/api/v1/check', root);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 10_000);

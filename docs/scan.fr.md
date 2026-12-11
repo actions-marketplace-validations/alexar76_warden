@@ -7,7 +7,7 @@ Les appels de découverte peuvent entraîner des frais ; consultez les [limites 
 `warden-mcp scan` lit la configuration MCP que vous avez déjà, se connecte à chaque serveur qu’elle démarre et vérifie les définitions d’outils avant qu’un modèle ne les voie. C’est la même chaîne de portes que [`wrap`](../README-fr.md) et la [bibliothèque](integration.fr.md), exécutée une fois sur vos configurations au lieu de se placer devant un seul serveur.
 
 ```bash
-npx -y @aimarket/warden@0.40.0 scan
+npx -y @aimarket/warden@0.43.1 scan
 ```
 
 ```text
@@ -77,6 +77,8 @@ git add .mcp.json warden.lock.json
 
 Les entrées du lock qu’aucune configuration ne démarre sont listées, puis supprimées à la mise à jour suivante.
 
+L’entrée d’un serveur porte aussi `mtlDigest` : le condensé [MTL/1](https://github.com/alexar76/awr) de son ensemble d’outils, c’est-à-dire le condensé de contrat de [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) et la valeur que HISTOR enregistre pour le serveur. Un [lockfile CrawlCheck](https://crawlcheck.io/spec/mcp-lockfile) conserve la même valeur sous `tool_set_digest.contract.digest` (`jcs_v1.tools_sha256`). Une équipe qui tient l’un des deux locks peut donc le vérifier avec l’autre, ou avec HISTOR, sans rien convertir. Comparé sur des serveurs en service les 2 et 9 décembre 2026 : les deux locks contenaient le même condensé pour chaque serveur que les deux avaient lu.
+
 ## GitHub Action
 
 ```yaml
@@ -90,9 +92,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: alexar76/warden@v0.31.0
+      - uses: alexar76/warden@v0.40.0
         with:
           upload-sarif: 'true'
+          histor: 'true'          # interroger HISTOR sur chaque serveur distant : endpoint et condensé, jamais le texte
 ```
 
 Par défaut, elle lit les fichiers du projet, ne démarre pas les serveurs stdio (c’est la pull request qui choisit ce programme), refuse les adresses non publiques, utilise `warden.lock.json` s’il existe, écrit le résumé du job et échoue sur un serveur bloqué. Entrées : `config`, `working-directory`, `lock`, `launch-stdio`, `public-only`, `fail-on`, `histor`, `classifier-url`, `classifier-model`, `classifier-blocks`, `sarif`, `upload-sarif`, `version`. Sorties : `blocked`, `servers`, `sarif`. Dans les workflows de production, épinglez l’action par SHA de commit.
@@ -151,15 +154,18 @@ warden-mcp scan --json | jq -r '.servers[].findings[] | select(.code == "TOOL_HI
 
 [HISTOR](https://histor.modelmarket.dev) est un journal public qui enregistre chaque jour les définitions d’outils de tous les serveurs distants du registre MCP officiel. `--histor` lui pose une question par serveur distant : l’ensemble d’outils qu’on vient de vous servir est-il celui qu’observe HISTOR ?
 
-Ce qui est envoyé : l’endpoint, réduit au schéma, à l’hôte et au chemin (sans query, sans nom d’utilisateur ni mot de passe), et le condensé [MTL/1](https://github.com/alexar76/awr) de l’ensemble d’outils. Aucune description d’outil, aucun de vos en-têtes. Le User-Agent est `warden-scan/<version>`, suivi de `(ci)` quand le scan tourne en CI (`(ci; github-actions)`, `(ci; gitlab)`), pour que HISTOR puisse compter les vérifications qui reviennent à chaque build ; il ne nomme jamais le dépôt ni le runner. Les endpoints sur des hôtes ou adresses privés, et les chemins qui semblent contenir une clé, ne sont pas envoyés du tout ; le rapport dit pourquoi.
+Ce qui est envoyé : l’endpoint, réduit au schéma, à l’hôte et au chemin (sans query, sans nom d’utilisateur ni mot de passe), et le condensé [MTL/1](https://github.com/alexar76/awr) de l’ensemble d’outils, calculé sur la liste telle que le serveur l’a envoyée (une valeur par défaut que WARDEN complète pour ses propres contrôles, comme un `inputSchema` absent, n’en fait pas partie). Aucune description d’outil, aucun de vos en-têtes. Le User-Agent est `warden-scan/<version>`, suivi de `(ci)` quand le scan tourne en CI (`(ci; github-actions)`, `(ci; gitlab)`), pour que HISTOR puisse compter les vérifications qui reviennent à chaque build ; il ne nomme jamais le dépôt ni le runner. Les endpoints sur des hôtes ou adresses privés, et les chemins qui semblent contenir une clé, ne sont pas envoyés du tout ; le rapport dit pourquoi.
 
 Un serveur stdio lancé depuis le registre public npm ou PyPI (`npx`, `bunx`, `npm exec`, `pnpm dlx`, `uvx`, `uv tool run`, `pipx run`) est désigné par son paquet — `npm:<nom>` ou `pypi:<nom>`, sans la version — et le même condensé. HISTOR installe chaque version publiée d’un tel paquet dans un bac à sable gVisor (identifiants leurres, sans route vers l’extérieur ; chaque outil appelé une fois avec des arguments canaris, sans agir sur rien de réel) et enregistre ses outils et ce qu’il a fait : ici, `previously-observed` signifie que vous exécutez une version plus ancienne, et `different` une version qu’HISTOR n’a pas encore atteinte, un paquet dont les outils dépendent de ce que votre machine possède et que le bac à sable n’a pas (un lanceur qui passe la main à un programme installé localement, une vraie clé ou un vrai réglage) ou un paquet qui n’est pas celui publié. Le constat donne le nombre d’outils des deux côtés. Un chemin local, une URL git ou tarball, un registre privé (`--registry`, `--index-url`) ou un simple lancement `node`/`python` n’est jamais envoyé. Pour un paquet, HISTOR indique aussi, en constats indicatifs, si son nom imite celui d’un paquet populaire (`HISTOR_PACKAGE_LOOKALIKE` : à un caractère près, le même nom sous un autre scope ou d’autres séparateurs, face à un paquet téléchargé au moins 100 fois plus) et si la version observée porte les marques d’un jeton de publication volé : `HISTOR_PACKAGE_PROVENANCE_LOST` (pas de compilation attestée en CI alors que la version précédente en avait une), `HISTOR_PACKAGE_INSTALL_SCRIPTS` (nouveaux scripts d’installation), `HISTOR_PACKAGE_PUBLISHER_CHANGED`, `HISTOR_PACKAGE_NEW_DEPENDENCIES`. Et ce que le paquet a fait dans le bac à sable : `HISTOR_PACKAGE_READS_SECRETS` (il a ouvert des identifiants leurres — clés SSH, jetons cloud ou de registre, portefeuille — à l’installation, au démarrage ou lors d’un appel d’outil), `HISTOR_PACKAGE_PERSISTENCE` (il a écrit là où il survivrait à la session, comme `.bashrc` ou `authorized_keys`), `HISTOR_PACKAGE_STARTUP_NETWORK` (il a contacté le réseau avant tout appel d’outil), `HISTOR_PACKAGE_STARTS_PROGRAMS`, `HISTOR_PACKAGE_INSTALL_BEHAVIOUR` (ce que font ses scripts d’installation). Charger `.env` depuis le répertoire de travail et appeler sa propre API pendant un appel ne sont pas des constats. Pourquoi un paquet n’a pas démarré, d’après ce qu’il a affiché : `HISTOR_PACKAGE_SDK_INCOMPATIBLE` (medium — écrit pour le SDK MCP 1.x, donc une installation neuve avec `mcp` 2.x échoue à l’import ; si HISTOR l’a aussi lancé avec `mcp<2`, combien d’outils il listait alors), `HISTOR_PACKAGE_NEEDS_CONFIG` (info — la clé ou le réglage qu’il a réclamé, ou le fait que ses outils ont été lus avec des valeurs factices) et `HISTOR_PACKAGE_KEY_SENT_TO` (low — où il a envoyé la clé factice posée par HISTOR ; vérifiez que c’est l’API du service lui-même). Tous les constats du bac à sable viennent des mêmes conditions : Linux sous gVisor, sans internet, secrets leurres ([conditions de test](https://histor.modelmarket.dev/#conditions)). Avec `--histor`, le rapport donne aussi un lien vers un flux HISTOR des changements des serveurs scannés qu’HISTOR connaît (`historWatch` dans `--json`) : abonnez-vous dans n’importe quel lecteur de flux.
+
+`--histor-contribute` (implique `--histor`, désactivé par défaut) demande aussi à HISTOR de compter ce qu'on vous a servi : il ajoute (serveur, empreinte du jeu d'outils, jour) à un décompte public par jour, et rien d'autre — ni adresse, ni compte, ni texte d'outil. Un robot d'exploration voit une seule vue d'un serveur ; seules les empreintes de nombreux clients côte à côte révèlent un serveur qui sert des définitions différentes à des clients différents. L'option n'est jamais envoyée sans empreinte, et le rapport indique pour chaque serveur si HISTOR l'a compté (`contributed` ; un serveur absent du registre n'est pas compté).
 
 | Réponse | Signification |
 |---|---|
 | `same` | On vous a servi l’ensemble qu’HISTOR observe actuellement |
 | `different` | HISTOR n’a jamais vu cet ensemble : il a changé après le dernier passage quotidien, ou le serveur vous sert autre chose qu’au robot public. Pour un paquet, aussi : ses outils dépendent de ce que possède votre machine (voir plus haut). Signalé comme constat à titre consultatif uniquement `HISTOR_UNSEEN_TOOLSET` |
 | `previously-observed` | Un ensemble qu’HISTOR a vu auparavant, pas l’actuel. Constat consultatif `HISTOR_OLDER_TOOLSET` |
+| `same-other-revision` | Le serveur liste en MCP 2026-07-28 d’autres définitions qu’après `initialize` ; la vôtre est la liste qu’HISTOR a lue après une poignée de main. Aucun constat |
 | `not-listed`, `not-observed` | HISTOR ne connaît pas cet endpoint ou ne l’a encore jamais lu avec succès |
 
 Si l’ensemble reçu est un ensemble que l’éditeur du serveur déclare dans son entrée du registre ([comment un éditeur déclare un ensemble](https://github.com/alexar76/histor/blob/main/docs/api.fr.md)), par exemple les outils d’un lanceur là où son programme est installé, le constat est `HISTOR_DECLARED_TOOLSET` au lieu de `HISTOR_UNSEEN_TOOLSET` : low, ou info quand HISTOR n’a pas d’ensemble à lui, avec la condition de l’éditeur dans ses mots. C’est la parole de l’éditeur, pas une observation, et toutes les autres vérifications lisent toujours les outils.

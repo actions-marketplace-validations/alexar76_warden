@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { FilePinStore, pinRevision } from './pin-store.js';
+import { strictApproval } from './pinning.js';
+import { verifyPinApproval } from './approver.js';
 import { readState, writeState, withStateLock } from './state.js';
 import { Warden, pinToolsHash, serverIdentityHash, displaySafe } from './index.js';
-import type { McpServerRef, ToolDef, WardenPolicy, WardenVerdict } from './types.js';
+import type { McpServerRef, PinnedServer, ToolDef, WardenPolicy, WardenVerdict } from './types.js';
 import type { ThreatFeed } from './threat-feed.js';
 import { diffToolDefinitions, formatDefinitionDiff, formatOriginLines, launchSpec, plainVersion } from './review-diff.js';
 
@@ -49,17 +51,19 @@ export async function observe(dir: string, value: Observation): Promise<void> {
 
 /** One lock spans TOFU's read/vet/approve, as well as human review's final CAS. */
 export async function vetAndPin(dir: string, server: McpServerRef, tools: ToolDef[], policy: WardenPolicy,
-  store: FilePinStore, warden: Warden, feed: ThreatFeed, auditOnly: boolean, isCurrent: () => boolean, record: (v: WardenVerdict) => void,
+  store: FilePinStore, warden: Warden, feed: ThreatFeed, auditOnly: boolean, isCurrent: () => boolean,
+  record: (v: WardenVerdict, extra?: Record<string, unknown>) => void,
   serverInfo?: Observation['serverInfo']): Promise<WardenVerdict> {
   const path = observationPath(dir, server.id);
   return withStateLock(path, async () => {
     const previous = await readState<Observation>(path);
     await writeState(path, { server, tools, policy, revoked: previous?.revoked, ...(serverInfo ? { serverInfo } : {}) });
     const verdict = await warden.vet(server, tools);
-    record(verdict);
+    // The verdict log names the approval that admitted (or failed to admit) this tool set.
+    record(verdict, approvalRecord(await store.getPin(server.id), policy));
     if (!auditOnly && !isCurrent()) throw new WardenBlock('tools changed, blocked by WARDEN during verification');
     if (previous?.revoked && !auditOnly) throw new WardenBlock('Approval revoked; inspect pins status and approve before reconnecting');
-    if (!auditOnly && !policy.requireApproval && verdict.allow && policy.pinToolDefs && !previous?.revoked && !await store.getPin(server.id)) {
+    if (!auditOnly && !strictApproval(policy) && verdict.allow && policy.pinToolDefs && !previous?.revoked && !await store.getPin(server.id)) {
       // Use the published approve API with a CAS adapter: other hosts may share this store.
       const firstContact = Warden.create({ policy, threatFeed: feed,
         store: { getPin: id => store.getPin(id),
@@ -68,6 +72,28 @@ export async function vetAndPin(dir: string, server: McpServerRef, tools: ToolDe
     }
     return verdict;
   });
+}
+
+/** Which stored approval a verdict rested on, for the verdict log: the decision, its time, the definitions, who signed. */
+export function approvalRecord(pin: PinnedServer | undefined, policy: WardenPolicy): Record<string, unknown> {
+  if (!pin) return { approval: null };
+  return { approval: { approvedAt: pin.approvedAt, approvalMode: pin.approvalMode ?? null, toolsHash: pin.toolsHash,
+    by: pin.approval?.by ?? null, keyId: pin.approval?.keyId ?? null,
+    ...(policy.approvers?.length ? { verified: verifyPinApproval(pin, policy.approvers).ok } : {}) } };
+}
+
+/** One line for a review: who admitted the stored snapshot, and whether this server's approvers list accepts it. */
+export function describeApproval(pin: PinnedServer | undefined, approvers: WardenPolicy['approvers']): string {
+  if (!pin) return 'Approved by: (no stored approval)';
+  if (pin.approvalMode === 'automatic') return `Approved by: nobody (taken automatically at first contact, ${pin.approvedAt})`;
+  if (!pin.approval) {
+    return `Approved by: not signed (${pin.approvalMode === 'operator' ? 'operator approval' : 'legacy approval'} at ${pin.approvedAt}, no approver key)` +
+      (approvers?.length ? ' — NOT accepted: this server is wrapped with --approvers' : '');
+  }
+  const head = `Approved by: ${pin.approval.by} (key ${pin.approval.keyId.slice(0, 16)}…) at ${pin.approvedAt}`;
+  if (!approvers?.length) return `${head} — signature not checked: this server is wrapped without --approvers`;
+  const check = verifyPinApproval(pin, approvers);
+  return check.ok ? `${head} — signature verified against the approvers list` : `${head} — NOT accepted: ${check.detail}`;
 }
 
 export function describeReview(previous: Awaited<ReturnType<FilePinStore['getPin']>>, current: Observation | undefined): string {
@@ -91,7 +117,7 @@ export function describeReview(previous: Awaited<ReturnType<FilePinStore['getPin
     }
   }
   lines.push(`Previous tools: ${previous?.toolsHash ?? '(none)'}`, `Observed tools: ${pinToolsHash(newTools)}`,
-    `Revoked: ${current?.revoked === true}`);
+    describeApproval(previous, current?.policy?.approvers), `Revoked: ${current?.revoked === true}`);
   return lines.map(line => displaySafe(line, 2_000_000)).join('\n');
 }
 export { pinRevision };

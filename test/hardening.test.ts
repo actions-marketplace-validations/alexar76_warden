@@ -271,6 +271,41 @@ describe("Warden does not trust its own callers", () => {
   });
 });
 
+describe("approval store read failures", () => {
+  it.each(["high", "critical"] as const)("refuses launch and tools when approval is required at %s", async (blockAtSeverity) => {
+    const store = memoryStore();
+    const w = Warden.create({ store, threatFeed: await builtinFeed(),
+      policy: { ...policy, pinToolDefs: false, requireApproval: true, blockAtSeverity } });
+    await w.approve(server, [clean]);
+    const outage = vi.spyOn(store, "getPin").mockRejectedValue(new Error("approval store unavailable"));
+
+    const launch = await w.vetLaunch(server);
+    const tools = await w.vet(server, [clean]);
+    for (const verdict of [launch, tools]) {
+      expect(verdict).toMatchObject({ allow: false, decidedBy: "pinning", score: 0, allowedTools: [] });
+      expect(verdict.findings).toContainEqual(expect.objectContaining({
+        gate: "pinning", code: "GATE_ERROR", severity: "high", message: expect.stringContaining("approval store unavailable"),
+      }));
+    }
+    expect(tools.blockedTools).toEqual([clean.name]);
+
+    outage.mockRestore();
+    expect((await w.vetLaunch(server)).allow).toBe(true);
+    expect(await w.vet(server, [clean])).toMatchObject({ allow: true, allowedTools: [clean.name] });
+  });
+
+  it.each([true, false])("respects pinToolDefs=%s at the critical threshold", async (pinToolDefs) => {
+    const store = memoryStore();
+    vi.spyOn(store, "getPin").mockRejectedValue(new Error("approval store unavailable"));
+    const w = Warden.create({ store, threatFeed: await builtinFeed(),
+      policy: { ...policy, pinToolDefs, blockAtSeverity: "critical" } });
+    for (const verdict of [await w.vetLaunch(server), await w.vet(server, [clean])]) {
+      expect(verdict.allow).toBe(!pinToolDefs);
+      expect(verdict.findings).toContainEqual(expect.objectContaining({ gate: "pinning", code: "GATE_ERROR" }));
+    }
+  });
+});
+
 // ── 5. pinning covers the program, not only the advertisement ──────────────────
 
 describe("pinning detects a swapped launch identity", () => {

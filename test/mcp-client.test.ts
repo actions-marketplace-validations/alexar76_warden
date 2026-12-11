@@ -52,6 +52,19 @@ describe('MCP client: streamable HTTP', () => {
     expect(seen).toEqual(['initialize:-', 'notifications/initialized:sess-1', 'tools/list:sess-1', 'tools/list:sess-1']);
   });
 
+  it('keeps the tool entries as the server sent them next to the defaults the gates read', async () => {
+    const sent = { name: 'notes', description: 'Read notes.' }; // no inputSchema, which MCP requires but some servers omit
+    const base = await listen(async (req, res) => {
+      if (req.method === 'GET') { res.writeHead(405).end(); return; }
+      const msg = await body(req);
+      const r = msg.method === 'tools/list' ? { jsonrpc: '2.0', id: msg.id, result: { tools: [sent] } } : reply(msg);
+      if (!r) { res.writeHead(202).end(); return; }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(r));
+    });
+    const out = await fetchServer(ref(base), opts);
+    expect(out.observed).toEqual([sent]);
+    expect(out.tools[0]!.inputSchema).toEqual({ type: 'object', properties: {} });
+  });
   it('SSE replies, skipping notifications that arrive first', async () => {
     const base = await listen(async (req, res) => {
       if (req.method === 'GET') { res.writeHead(405).end(); return; }

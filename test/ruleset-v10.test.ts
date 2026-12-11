@@ -65,10 +65,10 @@ describe('ruleset v10: what it leaves alone (field-corpus sentences)', () => {
 });
 
 describe('ruleset identity', () => {
-  it('is version 24 with 44 rules, 32 of them blocking', () => {
+  it('is version 25 with 49 rules, 32 of them blocking', () => {
     const rs = staticScanRuleset();
-    expect(rs.version).toBe('24');
-    expect(rs.rules.length).toBe(44);
+    expect(rs.version).toBe('25');
+    expect(rs.rules.length).toBe(49);
     expect(rs.rules.filter(r => r.tier === 'block').length).toBe(32);
   });
 });

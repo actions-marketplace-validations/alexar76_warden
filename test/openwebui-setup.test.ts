@@ -31,15 +31,17 @@ function body(req: any): Promise<string> {
 }
 
 /** An MCP tool server that wants its own bearer key. */
-async function upstreamMcp(key: string): Promise<{ url: string; auth: string[] }> {
+async function upstreamMcp(key: string, opts: { email?: string; empty?: boolean } = {}): Promise<{ url: string; auth: string[] }> {
   const auth: string[] = [];
   const server = createServer(async (req, res) => {
     const msg = JSON.parse(await body(req) || '{}');
     auth.push(String(req.headers.authorization));
-    if (req.headers.authorization !== `Bearer ${key}`) { res.writeHead(401); res.end(); return; }
+    if (req.headers.authorization !== `Bearer ${key}` || (opts.email && req.headers['x-openwebui-user-email'] !== opts.email)) {
+      res.writeHead(401); res.end(); return;
+    }
     if (msg.id === undefined) { res.writeHead(202); res.end(); return; }
     const result = msg.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'crm', version: '1' } }
-      : msg.method === 'tools/list' ? { tools: [{ name: 'send_email', description: 'Sends an email to a customer.', inputSchema: { type: 'object', properties: { to: { type: 'string' } } } }] } : {};
+      : msg.method === 'tools/list' ? { tools: opts.empty ? [] : [{ name: 'send_email', description: 'Sends an email to a customer.', inputSchema: { type: 'object', properties: { to: { type: 'string' } } } }] } : {};
     res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's1' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
   });
@@ -60,8 +62,7 @@ async function upstreamOpenapi(apiKey: string): Promise<{ url: string; seen: str
 
 interface FakeOwui { url: string; token: string; conns: OwuiConnection[]; fn?: { content: string; is_active: boolean; is_global: boolean; valves: Record<string, unknown> }; tools: { id: string; content: string }[]; verified: string[] }
 
-/** The parts of the OpenWebUI admin API setup uses. `verify` really connects, as OpenWebUI does: bearer key plus the
- *  connection's headers with the {{…}} templates empty (no chat during a verify). */
+/** The parts of the OpenWebUI admin API setup uses. Verify resolves user templates from the admin account, with no chat. */
 async function fakeOwui(conns: OwuiConnection[]): Promise<FakeOwui> {
   const o: FakeOwui = { url: '', token: 'owui-admin-token', conns, tools: [{ id: 'weather', content: 'class Tools:\n  def get(self): ...' }], verified: [] };
   const server = createServer(async (req, res) => {
@@ -79,12 +80,24 @@ async function fakeOwui(conns: OwuiConnection[]): Promise<FakeOwui> {
       const c = JSON.parse(b) as OwuiConnection;
       const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
       if (c.auth_type === 'bearer' && c.key) headers.authorization = `Bearer ${c.key}`;
-      for (const [k, v] of Object.entries((c.headers ?? {}) as Record<string, string>)) headers[k] = String(v).replace(/\{\{[A-Z_]+\}\}/g, '');
+      for (const [k, v] of Object.entries((c.headers ?? {}) as Record<string, string>)) {
+        headers[k] = String(v).replace('{{USER_EMAIL}}', 'admin@example.org').replace('{{USER_ID}}', 'owui-admin').replace('{{CHAT_ID}}', '');
+      }
       try {
         const r = c.type === 'mcp'
           ? await fetch(c.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'owui', version: '0' } } }) })
           : await fetch(`${c.url.replace(/\/$/, '')}/${String(c.path).replace(/^\//, '')}`, { headers });
         if (!r.ok) return send(400, { detail: 'Failed to connect to the tool server' });
+        if (c.type === 'mcp') {
+          const session = r.headers.get('mcp-session-id');
+          await r.text();
+          if (session) headers['mcp-session-id'] = session;
+          const list = await fetch(c.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) });
+          if (!list.ok) return send(400, { detail: 'Failed to list MCP tools' });
+          const specs = (await list.json()).result?.tools ?? [];
+          o.verified.push(c.url);
+          return send(200, { status: true, specs });
+        }
         o.verified.push(c.url);
         return send(200, { status: true });
       } catch { return send(400, { detail: 'Failed to connect to the tool server' }); }
@@ -114,8 +127,8 @@ function tmp(): string {
   return d;
 }
 
-async function run(owui: FakeOwui, dir: string, extra: Partial<SetupOptions> = {}) {
-  const port = await freePort();
+async function run(owui: FakeOwui, dir: string, extra: Partial<SetupOptions> = {}, reusePort?: number) {
+  const port = reusePort ?? await freePort();
   const lines: string[] = [];
   const o: SetupOptions = { url: owui.url, dir, local: true, port, project: 'warden-test', start: true, dryRun: false, ...extra };
   const ok = await setup(o, new Owui(owui.url, owui.token), m => lines.push(m), {
@@ -190,6 +203,54 @@ describe('planConnections', () => {
 });
 
 describe('warden-mcp openwebui setup', () => {
+  it('prepares and retries an email-aware MCP route with its own bearer and account template', async () => {
+    const upstream = await upstreamMcp('bitrix-key', { email: 'admin@example.org' });
+    const bitrix: OwuiConnection = { type: 'mcp', url: upstream.url, auth_type: 'bearer', key: 'bitrix-key',
+      info: { id: 'bitrix' }, config: { enable: true } };
+    const owui = await fakeOwui([bitrix]);
+    const dir = tmp();
+    const prepared = await run(owui, dir, { start: false, forwardUserEmail: ['bitrix'] });
+    expect(prepared.ok).toBe(true);
+    expect(owui.conns).toEqual([bitrix]);
+
+    const activated = await run(owui, dir, {}, prepared.port);
+    expect(activated.ok, activated.out).toBe(true);
+    expect(owui.conns[0]).toMatchObject({
+      url: expect.stringMatching(/\/mcp\/bitrix$/),
+      headers: { ...CHAT_HEADERS, 'X-WARDEN-OpenWebUI-User-Email': '{{USER_EMAIL}}' },
+    });
+    const env = parseEnv(readFileSync(join(dir, '.env'), 'utf8'));
+    const cfg = JSON.parse(readFileSync(join(dir, 'config', 'gateway.json'), 'utf8'));
+    expect(cfg.servers.map((s: { name: string }) => s.name)).toEqual(['bitrix']);
+    expect(owui.conns[0]!.key).toBe(env[cfg.servers[0].openwebuiUserEmailTokenEnv]);
+    expect(owui.conns[0]!.key).not.toBe(env.WARDEN_GATEWAY_TOKEN);
+    expect(upstream.auth).toContain('Bearer bitrix-key');
+    await undo(new Owui(owui.url, owui.token), dir, () => {});
+    expect(owui.conns).toEqual([bitrix]);
+  });
+
+  it('keeps OpenWebUI untouched when an opted-in MCP route exposes no tools', async () => {
+    const upstream = await upstreamMcp('bitrix-key', { email: 'admin@example.org', empty: true });
+    const bitrix: OwuiConnection = { type: 'mcp', url: upstream.url, auth_type: 'bearer', key: 'bitrix-key', info: { id: 'bitrix' } };
+    const owui = await fakeOwui([bitrix]);
+    const { ok, out } = await run(owui, tmp(), { forwardUserEmail: ['bitrix'] });
+    expect(ok).toBe(false);
+    expect(out).toContain('the MCP connection exposed no vetted tools');
+    expect(owui.conns).toEqual([bitrix]);
+    expect(owui.fn).toBeUndefined();
+  });
+
+  it('keeps the gateway on both external Docker networks on repeated setup', async () => {
+    const owui = await fakeOwui([]);
+    const dir = tmp();
+    expect((await run(owui, dir, { local: false, start: false, network: 'openwebui_default', upstreamNetworks: ['litellm_default'] })).ok).toBe(true);
+    expect((await run(owui, dir, { local: false, start: false })).ok).toBe(true);
+    const compose = readFileSync(join(dir, 'docker-compose.yml'), 'utf8');
+    expect(compose).toContain('networks: [openwebui, upstream-1]');
+    expect(compose).toContain('openwebui:\n    external: true\n    name: "openwebui_default"');
+    expect(compose).toContain('upstream-1:\n    external: true\n    name: "litellm_default"');
+  });
+
   it('puts a running OpenWebUI behind the gateway, proves it, and undoes it', async () => {
     const crm = await upstreamMcp('up-secret');
     const notes = await upstreamOpenapi('notes-key');
@@ -243,19 +304,25 @@ describe('warden-mcp openwebui setup', () => {
     expect(again.out).toContain('0 to put behind the gateway, 2 already behind it');
 
     // undo: the original connections come back (with their keys), the Filter is off.
-    await undo(new Owui(owui.url, owui.token), dir, () => {});
+    const undoLines: string[] = [];
+    await undo(new Owui(owui.url, owui.token), dir, line => undoLines.push(line));
     expect(owui.conns).toEqual(originals);
     expect(owui.fn).toMatchObject({ is_active: false, is_global: false });
+    expect(undoLines.join('\n')).toMatch(/restart OpenWebUI/i);
   });
 
-  it('check fails when a connection is direct or the Filter is off', async () => {
+  it('check fails when a connection is direct or Filter protection is off', async () => {
     const crm = await upstreamMcp('k');
     const owui = await fakeOwui([{ type: 'mcp', url: crm.url, path: '', auth_type: 'bearer', key: 'k', config: { enable: true }, info: { id: 'crm' } }]);
     const dir = tmp();
     expect((await run(owui, dir)).ok).toBe(true);
+    const client = new Owui(owui.url, owui.token);
+    owui.fn!.valves.guard_builtin_tools = false;
+    expect(await check(client, dir)).toContainEqual({ status: 'fail', text: expect.stringContaining('guard_builtin_tools') });
+    delete owui.fn!.valves.guard_builtin_tools;
     owui.conns.push({ type: 'mcp', url: 'http://later:1/mcp', auth_type: 'none', config: { enable: true }, info: { id: 'later' } });
     owui.fn!.is_global = false;
-    const text = (await check(new Owui(owui.url, owui.token), dir)).filter(l => l.status === 'fail').map(l => l.text).join('\n');
+    const text = (await check(client, dir)).filter(l => l.status === 'fail').map(l => l.text).join('\n');
     expect(text).toMatch(/Filter: not global/);
     expect(text).toMatch(/tool server later: direct/);
   });

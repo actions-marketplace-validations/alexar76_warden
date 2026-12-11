@@ -47,6 +47,11 @@ export type Attention = "approval" | "tool choice";
  * for read-only or non-destructive tools stops asking about it. Hints are the server's word, not proof either way.
  * In HISTOR's record from 23 October to 16 November 2026 (snapshot 2026-11-16), readOnlyHint went true → false on 524
  * tools and false → true on 321; on 176 and 262 of them the Vercel AI SDK's tool fingerprint did not change in that read.
+ * Whether the hint moved alone matters too (asked on the AAIF Security & Privacy list, 2026-12-04): a hint corrected
+ * together with the description or input schema is a different case from a hint that changed on its own. Of the 321
+ * false → true moves, 254 changed neither the description nor the schemas of that tool and 55 came with a description
+ * or input-schema change;
+ * true → false, 161 alone and 341 with such a change (aicom artifacts/hint-flip-context-2026-12-04).
  */
 export interface HintMove {
   hint: "readOnlyHint" | "destructiveHint" | "idempotentHint" | "openWorldHint";
@@ -69,6 +74,8 @@ export interface ToolChange {
   attention?: Attention[];
   /** For `changed`: behaviour hints whose effective value moved. */
   hints?: HintMove[];
+  /** For `changed`: true when the hints are all that moved (nothing else in the definition differs). */
+  hintsAlone?: boolean;
 }
 
 export interface DefinitionDiff {
@@ -82,6 +89,8 @@ export interface DefinitionDiff {
   attention: number;
   /** Changed tools whose behaviour hints moved. */
   hints: number;
+  /** Of those, tools in which nothing but the hints moved. */
+  hintsAlone: number;
 }
 
 // The specification's default for an absent hint, and the value that means "does more".
@@ -110,17 +119,44 @@ export function hintMoves(before: ToolDef | undefined, after: ToolDef | undefine
   return out;
 }
 
+const HINT_NAMES: ReadonlySet<string> = new Set(HINT_DEFAULTS.map(([hint]) => hint));
+
+/** The definition with the four behaviour hints taken out of `annotations` (and an annotations object left empty by
+ *  that taken out too), so that two definitions compare equal when the hints are all that differs. */
+function withoutHints(tool: ToolDef): unknown {
+  const a: unknown = tool.annotations;
+  if (!a || typeof a !== "object" || Array.isArray(a)) return tool;
+  const rest = Object.fromEntries(Object.entries(a as Record<string, unknown>).filter(([k]) => !HINT_NAMES.has(k)));
+  const { annotations: _dropped, ...others } = tool;
+  return Object.keys(rest).length ? { ...others, annotations: rest } : others;
+}
+
+/** True when the behaviour hints moved and nothing else in the tool did. */
+export function hintsMovedAlone(before: ToolDef | undefined, after: ToolDef | undefined): boolean {
+  if (!before || !after || hintMoves(before, after).length === 0) return false;
+  return canonicalJson(withoutHints(before)) === canonicalJson(withoutHints(after));
+}
+
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) => (v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
+    : v));
+}
+
 function hintText(m: HintMove): string {
   const v = (x: boolean | null) => (x === null ? "absent" : String(x));
   return `${m.hint} ${v(m.before)} → ${v(m.after)}`;
 }
 
-/** One sentence per tool for a reviewer: what moved and what it means. */
-export function describeHintMoves(tool: string, moves: readonly HintMove[]): string {
+/** One sentence per tool for a reviewer: what moved, what it means, and (`alone`) that nothing else in it moved. */
+export function describeHintMoves(tool: string, moves: readonly HintMove[], alone = false): string {
   const widens = moves.filter(m => m.direction === "widens"), narrows = moves.filter(m => m.direction === "narrows");
   const parts: string[] = [];
   if (widens.length) parts.push(`${widens.map(hintText).join(", ")}: it now says it does more; an approval given before does not cover it`);
   if (narrows.length) parts.push(`${narrows.map(hintText).join(", ")}: it now claims less; a host that skips the prompt on these hints stops asking`);
+  if (alone) parts.push(narrows.length
+    ? "only the hint changed: no new description or schema explains it"
+    : "only the hint changed");
   return `${tool}: ${parts.join("; ")}`;
 }
 
@@ -276,7 +312,7 @@ export function diffToolDefinitions(before: readonly ToolDef[], after: readonly 
       const attention = ATTENTION_ORDER.filter(k => fields.some(f => f.attention?.includes(k)));
       const hints = hintMoves(b, a);
       changes.push({ tool: name, kind: "changed", fields, numbersOnly: fields.length > 0 && fields.every(f => f.numbersOnly), ...flag(attention),
-        ...(hints.length ? { hints } : {}) });
+        ...(hints.length ? { hints, hintsAlone: hintsMovedAlone(b, a) } : {}) });
     }
   }
   return {
@@ -287,6 +323,7 @@ export function diffToolDefinitions(before: readonly ToolDef[], after: readonly 
     numbersOnly: changes.filter(c => c.numbersOnly).length,
     attention: changes.filter(c => c.attention?.length).length,
     hints: changes.filter(c => c.hints?.length).length,
+    hintsAlone: changes.filter(c => c.hintsAlone).length,
   };
 }
 
@@ -305,8 +342,12 @@ export function formatDefinitionDiff(diff: DefinitionDiff): string[] {
     lines.push(`Read first: ${diff.attention} ${diff.attention === 1 ? "tool gains" : "tools gain"} text about the user's approval or about which tool to use: ${names.join("; ")}`);
   }
   if (diff.hints) {
-    lines.push(`Read first: behaviour hints moved on ${diff.hints} ${diff.hints === 1 ? "tool" : "tools"} (the server's word, not proof):`);
-    for (const c of diff.changes) if (c.hints?.length) lines.push(`  ${describeHintMoves(c.tool, c.hints)}`);
+    lines.push(`Read first: behaviour hints moved on ${diff.hints} ${diff.hints === 1 ? "tool" : "tools"} (the server's word, not proof)` +
+      (diff.hintsAlone ? `, on ${diff.hintsAlone} with nothing else in the tool changed:` : ":"));
+    // A hint that now claims less with nothing else changed first: the case a host's prompt depends on.
+    const order = (c: ToolChange) => (c.hintsAlone && c.hints!.some(m => m.direction === "narrows") ? 0 : 1);
+    for (const c of diff.changes.filter(c => c.hints?.length).sort((x, y) => order(x) - order(y)))
+      lines.push(`  ${describeHintMoves(c.tool, c.hints!, c.hintsAlone)}`);
   }
   for (const c of diff.changes) {
     if (c.kind === "added") { lines.push(`+ ${c.tool}  (new tool${attentionNote(c.attention)})`, `    ${show(c.definition, 4000)}`); continue; }

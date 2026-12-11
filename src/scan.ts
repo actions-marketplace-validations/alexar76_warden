@@ -15,6 +15,7 @@ import { boundCapabilities, toxicFlows, type ToxicFlow } from './toxic-flow.js';
 import { hintContradictionFindings } from './hint-claims.js';
 import { inspectTools, ClassifierError, type ClassifierOptions, type ClassifierInspection } from './classifier.js';
 import { LockStore, readLock, writeLock, lockEntryFor, diffTools, LOCK_VERSION, type LockEntry, type LockFile, type ToolChange } from './scan-lock.js';
+import { loadApproverKey, readApprovers, verifyPinApproval, type ApproverSigner } from './approver.js';
 import type { PinStore, Severity, ToolDef, WardenFinding, WardenPolicy, WardenVerdict, RulesetRef } from './types.js';
 
 export const SEVERITIES: Severity[] = ['info', 'low', 'medium', 'high', 'critical'];
@@ -31,11 +32,15 @@ export interface ScanOptions {
   policy: WardenPolicy;
   lock?: string;
   updateLock: boolean;
+  /** `--update-lock --approver-key FILE --as NAME`: sign the entries it writes (approver.ts). */
+  signer?: ApproverSigner;
   stateDir: string;
   feed?: string;
   feedKey?: string;
   histor: boolean;
   historUrl: string;
+  /** --histor-contribute: also add (server, digest, day) to HISTOR's public count. Off unless asked. */
+  historContribute?: boolean;
   /** Opt-in meaning-based check; absent unless both --classifier-url and --classifier-model are given. */
   classifier?: ClassifierOptions & { blocks: boolean };
   format: 'table' | 'json';
@@ -55,6 +60,8 @@ export interface HistorSummary {
   packageVersion?: string;
   /** HISTOR's id for the server: what its feed takes in `watch=`. */
   targetId?: string;
+  /** --histor-contribute only: whether HISTOR counted this digest (an unlisted server is not counted). */
+  contributed?: boolean;
   match?: string;
   note?: string;
   page?: string;
@@ -150,12 +157,17 @@ Verdicts
   --require-approval     require an explicit operator pin/lock covering every field and identity
   --lock FILE            compare with reviewed definitions; a server missing from the lock is blocked
   --update-lock          write what the servers advertise now into --lock (refuses blocked servers)
+  --approvers FILE       admit only pins/lock entries signed by a listed approver (implies --require-approval)
+  --approver-key FILE --as NAME
+                         with --update-lock: sign the entries it writes (warden-mcp approver --help)
   --state-dir DIR        where wrap keeps pins (read only here)
   --feed URL --feed-key HEX   signed threat feed, as for wrap
   --histor               ask the HISTOR log whether your servers serve you what they serve everyone
                          (remote: endpoint + digest; npm/PyPI stdio: package name + digest)
                          (sends the endpoint without query or credentials, and a digest; never tool text)
   --histor-url URL       default ${DEFAULT_HISTOR_URL}
+  --histor-contribute    also add (server, digest, day) to HISTOR's public per-day count, so a server that shows
+                         different clients different definitions shows up; nothing else is stored (implies --histor)
   --classifier-url URL --classifier-model NAME
                          also ask a model you choose (OpenAI-compatible: Ollama, vLLM, a hosted API)
                          whether each tool's text directs the model. Sends tool definitions to that URL.
@@ -180,6 +192,7 @@ export async function parseScanArgs(argv: string[], env: NodeJS.ProcessEnv = pro
   };
   let failOn: Severity | undefined, policyFile: string | undefined;
   let requireApproval = false;
+  let approversFile: string | undefined, approverKey: string | undefined, approverName: string | undefined;
   let classifierUrl: string | undefined, classifierModel: string | undefined, classifierBlocks = false;
   let classifierReasoning: string | undefined;
   const clients: ClientKind[] = [];
@@ -219,11 +232,15 @@ export async function parseScanArgs(argv: string[], env: NodeJS.ProcessEnv = pro
       case '--policy': policyFile = value(arg); break;
       case '--lock': opts.lock = resolve(value(arg)); break;
       case '--update-lock': opts.updateLock = true; break;
+      case '--approvers': approversFile = value(arg); break;
+      case '--approver-key': approverKey = value(arg); break;
+      case '--as': approverName = value(arg); break;
       case '--state-dir': opts.stateDir = value(arg); break;
       case '--feed': opts.feed = value(arg); break;
       case '--feed-key': opts.feedKey = value(arg); break;
       case '--histor': opts.histor = true; break;
       case '--histor-url': opts.historUrl = value(arg); opts.histor = true; break;
+      case '--histor-contribute': opts.historContribute = true; opts.histor = true; break;
       case '--classifier-url': classifierUrl = value(arg); break;
       case '--classifier-model': classifierModel = value(arg); break;
       case '--classifier-reasoning-effort': classifierReasoning = value(arg); break;
@@ -251,6 +268,10 @@ export async function parseScanArgs(argv: string[], env: NodeJS.ProcessEnv = pro
     opts.policy = asPolicy(raw);
   }
   if (requireApproval) opts.policy.requireApproval = true;
+  if (approversFile) opts.policy = { ...opts.policy, approvers: await readApprovers(approversFile), requireApproval: true };
+  if (!!approverKey !== !!approverName) throw new Error('--approver-key and --as go together');
+  if (approverKey && !opts.updateLock) throw new Error('--approver-key signs lock entries; it needs --update-lock');
+  if (approverKey) opts.signer = await loadApproverKey(approverKey, approverName!);
   if (failOn) opts.policy = { ...opts.policy, blockAtSeverity: failOn };
   if (!!classifierUrl !== !!classifierModel) throw new Error('--classifier-url and --classifier-model go together');
   if (classifierBlocks && !classifierUrl) throw new Error('--classifier-blocks needs --classifier-url and --classifier-model');
@@ -551,7 +572,8 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
     if (lockMissing) { findings.push(lockMissing); if (allow) decidedBy = 'lock'; allow = false; }
 
     let mtlDigest: string | undefined, mtlError: string | undefined;
-    try { mtlDigest = mtlToolSetDigest(fetched.tools); }
+    // From the entries as the server sent them: a filled-in inputSchema would give a digest HISTOR never computes.
+    try { mtlDigest = mtlToolSetDigest(fetched.observed ?? fetched.tools); }
     catch (err) { mtlError = err instanceof MtlError ? err.code : String(err); }
 
     let histor: HistorSummary | undefined;
@@ -563,7 +585,7 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
       else {
         try {
           const query = target.endpoint ? { endpoint: target.endpoint } : { package: target.package };
-          const answer: HistorCheck = await historCheck(opts.historUrl, { ...query, ...(mtlDigest ? { toolSetDigest: mtlDigest } : {}) },
+          const answer: HistorCheck = await historCheck(opts.historUrl, { ...query, ...(mtlDigest ? { toolSetDigest: mtlDigest, ...(opts.historContribute ? { contribute: true } : {}) } : {}) },
             { fetchImpl: deps.historFetch, userAgent: historUserAgent(version) });
           const seenVersion = typeof answer.target?.packageVersion === 'string' ? displaySafe(answer.target.packageVersion, 64) : undefined;
           const targetId = typeof answer.target?.id === 'string' && /^[0-9a-f]{16}$/.test(answer.target.id) ? answer.target.id : undefined;
@@ -578,6 +600,7 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
             : `in the registry entry${declaredVersion ? ` of version ${declaredVersion}` : ''}`;
           histor = { ...(target.package ? { package: target.package } : {}), ...(seenVersion ? { packageVersion: seenVersion } : {}), ...(targetId ? { targetId } : {}),
             match: String(answer.match), note: typeof answer.note === 'string' ? displaySafe(answer.note, 400) : undefined,
+            ...(opts.historContribute && mtlDigest ? { contributed: answer.contributed === true } : {}),
             page: answer.target?.page, unchangedSince: answer.observed?.unchangedSince, changes: answer.observed?.changes,
             ...(declared ? { declared: { ...(declaredWhen ? { when: declaredWhen } : {}), ...(declaredVersion ? { registryVersion: declaredVersion } : {}), ...(declaredSince ? { since: declaredSince } : {}),
               source: declaredUrl ? 'url' : 'registry', ...(declaredUrl ? { url: declaredUrl } : {}) } } : {}) };
@@ -593,6 +616,21 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
             message: target.package
               ? `HISTOR has never observed the tool set this package gave you (${tally(fetched.tools.length)}, ${mtlDigest}) in any version it ran${ran ? ` (${ran})` : ''}. Either the package lists tools according to what this machine has and the sandbox has not (a program it hands over to, a real key or setting), or you run a version HISTOR has not reached yet, or the package on this machine is not the one published. Read the tools before approving them.`
               : `HISTOR has never observed the tool set this server served you (${mtlDigest}). Either it changed after the last crawl, or it serves you something it does not serve the public crawler.` });
+          // The publisher's own declarations (registry entry, its file, a signed statement; not a server card),
+          // compared with the digest computed here. A set declared with no condition is the publisher's statement of
+          // what the server serves; sets declared only for conditions leave room for others (a launcher without its runner).
+          const pd = answer.publisherDeclares;
+          const pdSets = Array.isArray(pd?.sets) ? pd.sets.filter(s => !!s && typeof s.toolSetDigest === 'string') : [];
+          const pdCount = typeof pd?.count === 'number' && pd.count > pdSets.length ? pd.count : pdSets.length;
+          if (mtlDigest && pdSets.length && !pdSets.some(s => s.toolSetDigest === mtlDigest)) {
+            const unconditional = pdSets.some(s => !s.when);
+            const what = target.package ? 'this package gave you' : 'this server served you';
+            const sets = pdCount === 1 ? 'one tool set' : `${pdCount} tool sets`;
+            findings.push({ gate: 'histor', severity: unconditional ? 'high' : 'low', code: 'HISTOR_UNDECLARED_TOOLSET', advisory: true,
+              message: unconditional
+                ? `Its publisher declares ${sets} for this ${target.package ? 'package' : 'server'}, ${pdCount === 1 ? 'with no condition' : 'at least one with no condition'}, and the set ${what} (${tally(fetched.tools.length)}, ${mtlDigest}) is not one it declares. Either it changed after the publisher's last declaration, or it is not what its publisher published. Do not approve it until the two agree; a publisher brings a stale declaration up to date with \`histor declare server.json --url <endpoint> --write\` and a new registry version.`
+                : `Its publisher declares ${sets} for this ${target.package ? 'package' : 'server'}, ${pdCount === 1 ? 'for a condition' : 'each for a condition'}, and the set ${what} (${tally(fetched.tools.length)}, ${mtlDigest}) is not one of them. A set for another condition, such as a launcher without its program, is expected; read the tools before approving them.` });
+          }
           if (target.package) findings.push(...packageFindings(answer));
           if (answer.match === 'previously-observed') findings.push({ gate: 'histor', severity: 'low', code: 'HISTOR_OLDER_TOOLSET', advisory: true,
             message: target.package
@@ -663,24 +701,31 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
   let lockSummary: ScanReport['lock'];
   if (opts.lock && lockStore) {
     const ids = new Set(servers.filter(s => s.status !== 'skipped').map(s => s.id));
-    const stale = [...lockStore.entries.keys()].filter(id => !ids.has(id)).sort();
+    // An unreadable source is not evidence that its servers have been removed.
+    const complete = results.every(result => result.error === undefined);
+    const stale = complete ? [...lockStore.entries.keys()].filter(id => !ids.has(id)).sort() : [];
     let written = false;
-    if (opts.updateLock) {
+    if (opts.updateLock && complete) {
       const next: Record<string, LockEntry> = {};
       for (const s of servers) {
         if (s.status === 'skipped') continue;
         const previous = lockStore.entries.get(s.id);
         if (s.status !== 'scanned' || !s.tools) { if (previous) next[s.id] = previous; if (s.lock) s.lock.state = 'refused'; continue; }
         // Approve only what the non-pinning gates accept, as `pins approve` does.
-        const fresh = await Warden.create({ policy: { ...opts.policy, requireApproval: false }, threatFeed: feed, store: NO_PINS, semanticReview: semanticReviews.get(s.tools) }).vet(serverRef(s, all), s.tools);
+        const fresh = await Warden.create({ policy: { ...opts.policy, requireApproval: false, approvers: undefined }, threatFeed: feed, store: NO_PINS, semanticReview: semanticReviews.get(s.tools) }).vet(serverRef(s, all), s.tools);
         const instructionsBlocked = s.findings.some(f => f.tool === 'initialize.instructions' && blocking(f, opts.policy));
         if (!fresh.allow || instructionsBlocked || (opts.classifier?.blocks && (s.classifier?.error || s.findings.some(f => f.gate === 'classifier' && blocking(f, opts.policy))))) { if (previous) next[s.id] = previous; s.lock = { ...(s.lock ?? { state: 'refused' }), state: 'refused' }; continue; }
-        const entry = lockEntryFor(serverRef(s, all), s.tools, s.mtlDigest, previous, now);
+        const entry = lockEntryFor(serverRef(s, all), s.tools, s.mtlDigest, previous, now, opts.signer);
         next[s.id] = entry;
-        const changed = !previous || previous.toolsHash !== entry.toolsHash || previous.identityHash !== entry.identityHash;
+        const changed = !previous || previous.toolsHash !== entry.toolsHash || previous.identityHash !== entry.identityHash ||
+          previous.approval?.signature !== entry.approval?.signature;
         s.lock = { ...(s.lock ?? { state: 'updated' }), state: changed ? 'updated' : 'unchanged' };
         // Once written, the server is reviewed: drop the findings that only said "not reviewed / drifted".
-        s.findings = s.findings.filter(f => !['LOCK_MISSING', 'TOOL_DEF_DRIFT', 'SERVER_IDENTITY_DRIFT', 'PIN_FORMAT_UPGRADE_REQUIRED', 'TOOL_DEF_UNPINNED', 'TOOL_DEF_APPROVAL_REQUIRED'].includes(f.code));
+        s.findings = s.findings.filter(f => !['LOCK_MISSING', 'TOOL_DEF_DRIFT', 'SERVER_IDENTITY_DRIFT', 'PIN_FORMAT_UPGRADE_REQUIRED', 'TOOL_DEF_UNPINNED', 'TOOL_DEF_APPROVAL_REQUIRED', 'TOOL_DEF_APPROVER_UNVERIFIED'].includes(f.code));
+        // With an approvers list the written entry counts only if a listed approver signed it.
+        const signed = opts.policy.approvers?.length ? verifyPinApproval(entry, opts.policy.approvers) : undefined;
+        if (signed && !signed.ok) s.findings.push({ gate: 'pinning', severity: 'high', code: 'TOOL_DEF_APPROVER_UNVERIFIED',
+          message: `The lock entry for "${displaySafe(s.id)}" is not signed by a listed approver: ${displaySafe(signed.detail)}. Run --update-lock with --approver-key FILE --as NAME.` });
         s.allow = !s.findings.some(f => blocking(f, opts.policy));
         if (s.allow) { s.decidedBy = undefined; s.blockedTools = fresh.blockedTools; s.allowedTools = fresh.allowedTools; }
       }
@@ -715,7 +760,8 @@ function serverRef(s: ScanServerResult, all: ConfiguredServer[]) {
   return found!.ref;
 }
 
-export function exitCode(report: ScanReport, opts: Pick<ScanOptions, 'failOnError'>): number {
+export function exitCode(report: ScanReport, opts: Pick<ScanOptions, 'failOnError'> & { updateLock?: boolean }): number {
+  if (opts.updateLock && !report.lock?.written) return 1;
   if (report.summary.blocked > 0) return 1;
   if (opts.failOnError && (report.summary.errors > 0 || report.sources.some(s => s.error))) return 1;
   return 0;

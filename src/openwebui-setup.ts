@@ -13,12 +13,12 @@
  * <dir>/.env and <dir>/backup (mode 600). Nothing is printed except names and hosts.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stderr, stdin, stdout } from 'node:process';
-import { parseGatewayConfig } from './gateway-config.js';
+import { OPENWEBUI_EMAIL_INPUT, parseGatewayConfig } from './gateway-config.js';
 import { packageVersion } from './mcp-rpc.js';
 import { displaySafe } from './sanitize.js';
 
@@ -39,6 +39,7 @@ export interface OwuiConnection {
 export const CHAT_HEADERS: Record<string, string> = { 'X-OpenWebUI-Chat-Id': '{{CHAT_ID}}', 'X-OpenWebUI-User-Id': '{{USER_ID}}' };
 export const TESTED_OWUI = ['0.11.4', '0.12.0'];
 const FILTER_ID = 'warden_filter';
+const DOCKER_NETWORK = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
 /** OpenWebUI's own tools as the Filter's guard_builtin_tools names them (search_web/fetch_url are WebSearch/WebFetch). */
 export const BUILTIN_LABELS: Record<string, string[]> = {
@@ -165,6 +166,7 @@ export interface SetupState {
   gatewayUrl: string;
   runtime: 'docker' | 'local';
   network?: string;
+  upstreamNetworks?: string[];
   createdNetwork?: boolean;
   container?: string;
   port: number;
@@ -191,6 +193,7 @@ function versionMismatch(state: SetupState, running: string | undefined): CheckL
 
 export function composeFile(s: SetupState, pkgFile?: string, user?: string): string {
   const spec = pkgFile ? `/pkg/${pkgFile}` : s.package;
+  const networks = [['openwebui', s.network], ...(s.upstreamNetworks ?? []).map((name, i) => [`upstream-${i + 1}`, name])];
   return `# WARDEN gateway for OpenWebUI, written by \`warden-mcp openwebui setup\` (${s.version}). Secrets are in .env.
 name: ${s.project}
 services:
@@ -200,7 +203,7 @@ services:
     env_file: [.env]
     environment: { HOME: /tmp, npm_config_cache: /tmp/.npm }${user ? `\n    user: "${user}"` : ''}
     volumes: ["./config:/etc/warden:ro", "./state:/var/lib/warden-gateway"${pkgFile ? ', "./pkg:/pkg:ro"' : ''}]
-    networks: [openwebui]
+    networks: [${networks.map(([alias]) => alias).join(', ')}]
     ports: ["127.0.0.1:${s.port}:8787"]
     restart: unless-stopped
     healthcheck:
@@ -209,9 +212,7 @@ services:
       timeout: 5s
       start_period: 120s
 networks:
-  openwebui:
-    external: true
-    name: ${s.network}
+${networks.map(([alias, name]) => `  ${alias}:\n    external: true\n    name: ${JSON.stringify(name)}`).join('\n')}
 `;
 }
 
@@ -263,8 +264,9 @@ export class Owui {
   }
 
   /** OpenWebUI connects to the server itself, from where it runs: the path a chat will take. */
-  async verify(conn: OwuiConnection): Promise<void> {
-    await this.req('POST', '/api/v1/configs/tool_servers/verify', { ...conn, path: conn.path ?? '', type: conn.type ?? 'openapi', auth_type: conn.auth_type ?? 'bearer', key: conn.key ?? '', config: conn.config ?? {} });
+  async verify(conn: OwuiConnection, requireTools = false): Promise<void> {
+    const result = await this.req<{ specs?: unknown }>('POST', '/api/v1/configs/tool_servers/verify', { ...conn, path: conn.path ?? '', type: conn.type ?? 'openapi', auth_type: conn.auth_type ?? 'bearer', key: conn.key ?? '', config: conn.config ?? {} });
+    if (requireTools && (!Array.isArray(result?.specs) || !result.specs.length)) throw new Error('the MCP connection exposed no vetted tools');
   }
 }
 
@@ -388,14 +390,19 @@ export async function check(owui: Owui, dir: string): Promise<CheckLine[]> {
     const f = await owui.req<{ is_active?: boolean; is_global?: boolean } | null>('GET', `/api/v1/functions/id/${FILTER_ID}`);
     const v = await owui.req<Record<string, unknown> | null>('GET', `/api/v1/functions/id/${FILTER_ID}/valves`) ?? {};
     const wired = v.gateway_url === s.gatewayUrl && v.token === token && v.approve_token === (env.WARDEN_APPROVE_TOKEN ?? '');
-    out.push(f?.is_active && f?.is_global && wired
-      ? { status: 'ok', text: 'Filter: installed, active, global, pointed at the gateway' }
-      : { status: 'fail', text: `Filter: ${!f?.is_active ? 'not active' : !f?.is_global ? 'not global' : 'valves do not match the gateway (URL or tokens)'}` });
+    if (!f?.is_active || !f.is_global || !wired) {
+      out.push({ status: 'fail', text: `Filter: ${!f?.is_active ? 'not active' : !f.is_global ? 'not global' : 'valves do not match the gateway (URL or tokens)'}` });
+    } else if (v.guard_builtin_tools === false) {
+      out.push({ status: 'fail', text: 'Filter: guard_builtin_tools is off. Enable it to check built-in and integrated terminal calls.' });
+    } else {
+      out.push({ status: 'ok', text: 'Filter: installed, active, global, pointed at the gateway' });
+    }
   } catch (e) {
     // OpenWebUI answers 401 (not 404) for a Function it does not have.
     out.push({ status: 'fail', text: e instanceof OwuiError && (e.status === 401 || e.status === 404) ? 'Filter: not installed' : `Filter: could not read it (${e instanceof Error ? e.message : 'error'})` });
   }
   const conns = await owui.connections();
+  const cfg = readJson<{ servers?: Record<string, unknown>[] }>(join(dir, 'config', 'gateway.json'), {});
   for (const c of conns) {
     const id = String(c.info?.id ?? c.url);
     const enabled = (c.config as { enable?: boolean } | null)?.enable !== false;
@@ -407,7 +414,12 @@ export async function check(owui: Owui, dir: string): Promise<CheckLine[]> {
     const headers = (c.headers && typeof c.headers === 'object' ? c.headers : {}) as Record<string, unknown>;
     const chat = Object.entries(headers).some(([k, v]) => k.toLowerCase() === 'x-openwebui-chat-id' && v === '{{CHAT_ID}}');
     if (!chat) { out.push({ status: 'fail', text: `tool server ${id}: behind the gateway, but the chat header is missing (every call would count as after outside text)` }); continue; }
-    try { await owui.verify(c); out.push({ status: 'ok', text: `tool server ${id}: OpenWebUI reaches it through the gateway (/${c.type === 'mcp' ? 'mcp' : 'openapi'}/${name})` }); }
+    const emailRoute = cfg.servers?.some(server => server.name === name && typeof server.openwebuiUserEmailTokenEnv === 'string') ?? false;
+    if (emailRoute && !Object.entries(headers).some(([k, v]) => k.toLowerCase() === OPENWEBUI_EMAIL_INPUT.toLowerCase() && v === '{{USER_EMAIL}}')) {
+      out.push({ status: 'fail', text: `tool server ${id}: the OpenWebUI user email template is missing` });
+      continue;
+    }
+    try { await owui.verify(c, emailRoute); out.push({ status: 'ok', text: `tool server ${id}: OpenWebUI reaches it through the gateway (/${c.type === 'mcp' ? 'mcp' : 'openapi'}/${name})` }); }
     catch (e) { out.push({ status: 'fail', text: `tool server ${id}: OpenWebUI cannot reach it through the gateway (${e instanceof Error ? e.message : 'error'})` }); }
   }
   if (!conns.length) out.push({ status: 'info', text: 'no tool server connections in OpenWebUI (the Filter still guards web search, files and built-in tools)' });
@@ -444,6 +456,8 @@ export interface SetupOptions {
   email?: string;
   gatewayUrl?: string;
   network?: string;
+  upstreamNetworks?: string[];
+  forwardUserEmail?: string[];
   container?: string;
   local?: boolean;
   port: number;
@@ -486,6 +500,10 @@ export async function setup(o: SetupOptions, owui: Owui, log: (m: string) => voi
     }
   }
   const gatewayUrl = (o.gatewayUrl ?? prev?.gatewayUrl ?? (runtime === 'docker' ? 'http://warden-gateway:8787' : `http://127.0.0.1:${o.port}`)).replace(/\/+$/, '');
+  const upstreamNetworks = [...new Set(o.upstreamNetworks ?? prev?.upstreamNetworks ?? [])].filter(name => name !== network);
+  if (upstreamNetworks.some(name => !DOCKER_NETWORK.test(name))) throw new Error('--upstream-network is not a Docker network name');
+  if (upstreamNetworks.length && runtime !== 'docker') throw new Error('--upstream-network requires a Docker gateway');
+  if (upstreamNetworks.length) log(`The gateway also joins upstream Docker networks ${upstreamNetworks.join(', ')}.`);
 
   // Tokens: kept on later runs.
   const envPath = join(dir, '.env');
@@ -497,10 +515,33 @@ export async function setup(o: SetupOptions, owui: Owui, log: (m: string) => voi
   const conns = await owui.connections();
   const cfgPath = join(dir, 'config', 'gateway.json');
   const cfg = readJson<{ servers?: Record<string, unknown>[] } & Record<string, unknown>>(cfgPath, {});
-  const known = (cfg.servers ?? []).map(s => String(s.name));
-  const plan = planConnections(conns, { gatewayUrl, gatewayToken: env.WARDEN_GATEWAY_TOKEN, gatewayInDocker: runtime === 'docker', taken: known, earlierGateways: prev?.gatewayUrl && prev.gatewayUrl !== gatewayUrl ? [prev.gatewayUrl] : [] });
+  const backupPath = join(dir, 'backup', 'connections-before.json');
+  const backup = readJson<Record<string, OwuiConnection>>(backupPath, {});
+  const earlierGateways = prev?.gatewayUrl && prev.gatewayUrl !== gatewayUrl ? [prev.gatewayUrl] : [];
+  const routed = new Set(conns.flatMap(conn => [gatewayUrl, ...earlierGateways].map(base => routedName(conn, base))));
+  // Retry a prepared email route that has not switched over yet, for example after --no-start.
+  const pending = new Set((cfg.servers ?? []).filter(server => {
+    const name = String(server.name);
+    const original = backup[name];
+    return typeof server.openwebuiUserEmailTokenEnv === 'string' && !routed.has(name) && original &&
+      conns.some(conn => conn.url === original.url && conn.type === original.type && conn.info?.id === original.info?.id);
+  }).map(server => String(server.name)));
+  const known = (cfg.servers ?? []).map(s => String(s.name)).filter(name => !pending.has(name));
+  const plan = planConnections(conns, { gatewayUrl, gatewayToken: env.WARDEN_GATEWAY_TOKEN, gatewayInDocker: runtime === 'docker', taken: known, earlierGateways });
+  const forwarding = new Map<string, string>();
+  for (const name of new Set([...pending, ...(o.forwardUserEmail ?? [])])) {
+    const server = plan.servers.find(s => s.name === name);
+    const prior = cfg.servers?.find(s => s.name === name)?.openwebuiUserEmailTokenEnv;
+    if (!server && plan.already.some(s => s.name === name) && typeof prior === 'string') continue;
+    if (!server || server.type !== 'mcp-http') throw new Error(`--forward-user-email needs a direct MCP server from the setup plan: ${displaySafe(name, 70)}`);
+    const tokenEnv = typeof prior === 'string' ? prior : `WARDEN_OWUI_MCP_${createHash('sha256').update(name).digest('hex').slice(0, 16).toUpperCase()}`;
+    forwarding.set(name, tokenEnv);
+    server.env[tokenEnv] = env[tokenEnv] ?? randomBytes(24).toString('hex');
+    server.routed.key = server.env[tokenEnv];
+    server.routed.headers = { ...CHAT_HEADERS, [OPENWEBUI_EMAIL_INPUT]: '{{USER_EMAIL}}' };
+  }
   log(`Tool servers: ${plan.servers.length} to put behind the gateway, ${plan.already.length} already behind it, ${plan.skipped.length} left as they are.`);
-  for (const s of plan.servers) log(`  → ${s.name} (${s.type}, ${hostOf(s.url)})`);
+  for (const s of plan.servers) log(`  → ${s.name} (${s.type}, ${hostOf(s.url)})${forwarding.has(s.name) ? ', OpenWebUI user email with a dedicated token' : ''}`);
   for (const s of plan.skipped) log(`  ! ${s.id}: stays direct — ${s.reason}`);
   if (o.dryRun) { log('Dry run: nothing written, nothing changed in OpenWebUI.'); return true; }
 
@@ -512,7 +553,9 @@ export async function setup(o: SetupOptions, owui: Owui, log: (m: string) => voi
   for (const s of plan.servers) Object.assign(env, s.env);
   writeSecret(envPath, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   const servers = [...(cfg.servers ?? []).filter(s => !plan.servers.some(p => p.name === s.name)),
-    ...plan.servers.map(s => ({ name: s.name, type: s.type, url: s.url, ...(s.specPath ? { specPath: s.specPath } : {}), ...(Object.keys(s.headers).length ? { headers: s.headers } : {}) }))];
+    ...plan.servers.map(s => ({ name: s.name, type: s.type, url: s.url, ...(s.specPath ? { specPath: s.specPath } : {}),
+      ...(Object.keys(s.headers).length ? { headers: s.headers } : {}),
+      ...(forwarding.has(s.name) ? { openwebuiUserEmailTokenEnv: forwarding.get(s.name) } : {}) }))];
   const gatewayJson = {
     ...cfg,
     listen: { host: runtime === 'docker' ? '0.0.0.0' : '127.0.0.1', port: runtime === 'docker' ? 8787 : o.port },
@@ -524,8 +567,6 @@ export async function setup(o: SetupOptions, owui: Owui, log: (m: string) => voi
   writeFileSync(cfgPath, JSON.stringify(gatewayJson, null, 1) + '\n');
   const policyPath = join(dir, 'state', 'flow-policy.json');
   if (!existsSync(policyPath)) writeFileSync(policyPath, JSON.stringify({ mode: 'audit', labels: BUILTIN_LABELS }, null, 1) + '\n');
-  const backupPath = join(dir, 'backup', 'connections-before.json');
-  const backup = readJson<Record<string, OwuiConnection>>(backupPath, {});
   for (const s of plan.servers) backup[s.name] = s.original;
   writeSecret(backupPath, JSON.stringify(backup, null, 1) + '\n');
   const defaultPackage = `@aimarket/warden@${version}`;
@@ -538,7 +579,10 @@ export async function setup(o: SetupOptions, owui: Owui, log: (m: string) => voi
     copyFileSync(pkg, join(dir, 'pkg', pkgFile));
     pkg = resolve(pkg);
   }
-  const state: SetupState = { owuiUrl: o.url, gatewayUrl, runtime, ...(network ? { network } : {}), ...(createNetwork || prev?.createdNetwork ? { createdNetwork: true } : {}), ...(container ? { container } : {}), port: o.port, project: o.project, package: pkg, ...(packageOverride ? { packageOverride: true } : {}), version, ...(prev?.pid ? { pid: prev.pid } : {}) };
+  const state: SetupState = { owuiUrl: o.url, gatewayUrl, runtime, ...(network ? { network } : {}),
+    ...(upstreamNetworks.length ? { upstreamNetworks } : {}), ...(createNetwork || prev?.createdNetwork ? { createdNetwork: true } : {}),
+    ...(container ? { container } : {}), port: o.port, project: o.project, package: pkg,
+    ...(packageOverride ? { packageOverride: true } : {}), version, ...(prev?.pid ? { pid: prev.pid } : {}) };
   if (runtime === 'docker') {
     let securityOptions: unknown;
     try { securityOptions = JSON.parse(docker(['info', '--format', '{{json .SecurityOptions}}'])); }
@@ -585,8 +629,12 @@ export async function setup(o: SetupOptions, owui: Owui, log: (m: string) => voi
   const next = [...conns];
   const failed: string[] = [];
   for (const s of plan.servers) {
-    try { await owui.verify(s.routed); next[s.index] = s.routed; log(`  ✓ OpenWebUI reaches ${s.name} through the gateway`); }
+    try { await owui.verify(s.routed, forwarding.has(s.name)); next[s.index] = s.routed; log(`  ✓ OpenWebUI reaches ${s.name} through the gateway`); }
     catch (e) { failed.push(s.name); log(`  ✗ ${s.name}: OpenWebUI cannot reach it through the gateway (${e instanceof Error ? e.message : 'error'}); left direct`); }
+  }
+  if (failed.some(name => forwarding.has(name))) {
+    log('Setup stopped before updating OpenWebUI because a connection that requires a user email failed verification.');
+    return false;
   }
 
   // The Filter, then the connections.
@@ -634,6 +682,7 @@ export async function undo(owui: Owui, dir: string, log: (m: string) => void = m
     try { docker(['compose', '-p', s.project, '--project-directory', dir, '-f', join(dir, 'docker-compose.yml'), 'down']); log('Gateway stopped (state/ is kept).'); }
     catch { log(`Could not stop the gateway: docker compose -p ${s.project} down`); }
   } else if (s.pid) { try { process.kill(s.pid, 'SIGTERM'); log('Gateway process stopped.'); } catch { log('Gateway process was not running.'); } }
+  if (f) log('Restart OpenWebUI to finish undo for its built-in and integrated terminal tools.');
   log(`The files stay in ${dir} (tokens and keys in .env); remove the folder when you no longer need them.`);
 }
 
@@ -648,6 +697,8 @@ Options:
   --dir DIR            gateway files: .env (tokens, tool server keys), config/, backup/ (default ./warden-openwebui)
   --container NAME     the OpenWebUI container, when several run (default: found with docker ps)
   --network NAME       Docker network the gateway joins (default: the OpenWebUI container's)
+  --upstream-network NAME  also join this existing Docker network for tool servers (repeatable)
+  --forward-user-email NAME  send OpenWebUI's user email to this MCP server from the setup plan (repeatable)
   --local              run the gateway as a local process instead of in Docker (OpenWebUI not in Docker)
   --gateway-url URL    the gateway as OpenWebUI reaches it (default http://warden-gateway:8787; local: http://127.0.0.1:PORT)
   --port N             gateway port on 127.0.0.1 of this machine (default 8787)
@@ -674,6 +725,8 @@ export async function runOpenwebuiCli(argv: string[]): Promise<number> {
         case '--email': o.email = val(a); break;
         case '--container': o.container = val(a); break;
         case '--network': o.network = val(a); break;
+        case '--upstream-network': (o.upstreamNetworks ??= []).push(val(a)); break;
+        case '--forward-user-email': (o.forwardUserEmail ??= []).push(val(a)); break;
         case '--local': o.local = true; break;
         case '--gateway-url': o.gatewayUrl = val(a); break;
         case '--port': o.port = Number(val(a)); if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) throw new Error('--port must be 1-65535'); break;
@@ -685,7 +738,7 @@ export async function runOpenwebuiCli(argv: string[]): Promise<number> {
         default: throw new Error(`unknown argument ${a}`);
       }
     }
-    if (o.network && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(o.network)) throw new Error('--network is not a Docker network name');
+    if (o.network && !DOCKER_NETWORK.test(o.network)) throw new Error('--network is not a Docker network name');
     if (!o.url) {
       const saved = readJson<SetupState | undefined>(join(resolve(o.dir), 'setup.json'), undefined);
       if (cmd !== 'setup' && saved) o.url = saved.owuiUrl; else throw new Error('give --url, the OpenWebUI address (e.g. http://localhost:3000)');

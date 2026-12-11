@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { absPath, flowPaths, isSecretPath, sessionKey, stateDir } from './flow-guard-paths.mjs';
-import { globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.mjs';
+import { FlowPolicyError, globMatch, loadPolicy, publicRequestDigest, taskDelegation } from './flow-guard-policy.mjs';
 import { classifyCall } from './flow-guard-classify.mjs';
 import { terminalDataArguments, terminalFileDestination, terminalOperation } from './flow-guard-terminal.mjs';
 import { guiOperation, screenCall } from './flow-guard-screen.mjs';
@@ -12,7 +12,7 @@ import { piiTokens, secretPattern } from './flow-guard-fingerprints.mjs';
 import { candidates } from './flow-guard-decode.mjs';
 import { checkFragments } from './flow-guard-fragments.mjs';
 import { issuerBinding, withoutBoundToken } from './flow-guard-issuer.mjs';
-import { checkLeak, checkStream, readFp, readStores } from './flow-guard-leak.mjs';
+import { checkLeak, checkStream, partyKey, readFp, readStores } from './flow-guard-leak.mjs';
 import { log, readFlowState, safeToolName, updateFlowState } from './flow-guard-state.mjs';
 const MAX_TAIL_KEYS = 32;
 /** Tainted by MCP definitions: a server the session-start scan blocked or could not check still put its text in the context. */
@@ -122,7 +122,21 @@ function reservePublicRequest(paths, tool, input, checked, policy, env) {
     return grant;
 }
 export function flowPre(input, env = process.env, presentation = 'hook', detail) {
+    try {
+        return checkCall(input, env, presentation, detail);
+    }
+    catch (error) {
+        if (!(error instanceof FlowPolicyError))
+            throw error;
+        if (detail)
+            detail.reason = 'policy_error';
+        return { permissionDecision: 'deny', permissionDecisionReason: error.message };
+    }
+}
+function checkCall(input, env, presentation, detail) {
     const policy = loadPolicy(env);
+    if (detail)
+        detail.mode = policy.mode;
     if (policy.mode === 'off')
         return undefined;
     const toolName = typeof input.tool_name === 'string' ? input.tool_name : '';
@@ -148,6 +162,9 @@ export function flowPre(input, env = process.env, presentation = 'hook', detail)
     const file = terminalUser !== undefined && terminal && hasDestinationArgument(toolName, { path: toolInput.path }, policy)
         ? terminalFileDestination(terminal, toolInput.path, terminalUser) : undefined;
     const namedDestination = (dests) => namedByUser(dests, state, file);
+    const writeBody = terminal === 'write_file' ? 'content' : terminal === 'replace_file_content' ? 'replacements' : undefined;
+    const localFileBody = writeBody && file && namedDestination([file.absolute.toLowerCase()]) ? writeBody : undefined;
+    const callDestinations = () => destinations(toolName, toolInput, policy, c.hosts, c.labels.has('outbound') ? undefined : localFileBody);
     // A click is what it lands on. This only adds caution, so it applies to operator-labelled tools too: a glob that
     // labels a screen server's screenshots must not switch off the check on its clicks.
     const screen = screenCall(toolName, toolInput, state);
@@ -169,8 +186,10 @@ export function flowPre(input, env = process.env, presentation = 'hook', detail)
     else if (c.labels.has('outbound') || toolName.startsWith('mcp__') || ['WebFetch', 'WebSearch'].includes(toolName)) {
         const dataInput = terminalUser === undefined ? toolInput : terminalDataArguments(terminal, toolInput, terminalUser);
         const stores = readStores(paths);
-        const leak = checkLeak(paths, toolInput, state.intent, stores, dataInput);
-        const stream = checkStream(toolInput, state.tails ?? {}, stores, dataInput);
+        // Private text this same MCP server or web host sent earlier in the session may go back to it (flow-guard-leak.ts).
+        const party = partyKey(toolName, toolInput);
+        const leak = checkLeak(paths, toolInput, state.intent, stores, dataInput, party);
+        const stream = checkStream(toolInput, state.tails ?? {}, stores, dataInput, party);
         let credential = credentialSession(state, stores);
         leak.secret ||= stream.leak.secret;
         leak.private ||= stream.leak.private;
@@ -188,8 +207,8 @@ export function flowPre(input, env = process.env, presentation = 'hook', detail)
                 credential ||= credentialSession(current, currentStores);
                 if (credential)
                     current.credentialRead = true;
-                const currentLeak = checkLeak(paths, toolInput, current.intent, currentStores, dataInput);
-                const currentStream = checkStream(toolInput, current.tails ?? {}, currentStores, dataInput);
+                const currentLeak = checkLeak(paths, toolInput, current.intent, currentStores, dataInput, party);
+                const currentStream = checkStream(toolInput, current.tails ?? {}, currentStores, dataInput, party);
                 leak.secret ||= currentLeak.secret || currentStream.leak.secret;
                 leak.private ||= currentLeak.private || currentStream.leak.private;
                 leak.pii ||= currentLeak.pii || currentStream.leak.pii;
@@ -200,7 +219,7 @@ export function flowPre(input, env = process.env, presentation = 'hook', detail)
         }
         leak.secret ||= fragments.secret;
         sensitivePayload = !!(leak.secret || leak.private || leak.pii || leak.incomplete || credential || fragments.review || fragments.unavailable);
-        const dests = destinations(toolName, toolInput, policy, c.hosts);
+        const dests = callDestinations();
         const targetKnown = hasDestinationArgument(toolName, toolInput, policy);
         const allowedHosts = targetKnown && dests.length > 0 && dests.every(d => allowedDestination(d, policy.allowedDestinations));
         const userNamed = (targetKnown && namedDestination(dests)) || (dests.length === 0 && keepsDestination(toolName, toolInput, policy));
@@ -349,7 +368,7 @@ export function flowPre(input, env = process.env, presentation = 'hook', detail)
         }
     }
     if (!decision && tainted && c.labels.has('destructive')) {
-        const dests = destinations(toolName, toolInput, policy, c.hosts);
+        const dests = callDestinations();
         if (!namedDestination(dests) && !(dests.length === 0 && keepsDestination(toolName, toolInput, policy))) {
             reason = 'destructive_action';
             decision = { permissionDecision: policy.mode === 'deny' ? 'deny' : 'ask', permissionDecisionReason: `WARDEN flow guard: the session read outside text (${sourcesText(state, defTaint)}); this call changes or deletes things outside the project. Allow it only if you expected it.` };

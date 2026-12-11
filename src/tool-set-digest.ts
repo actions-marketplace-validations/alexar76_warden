@@ -108,6 +108,80 @@ export function perToolContract(tools: readonly unknown[]): Array<{ name: string
   }));
 }
 
+/** One per-tool digest (SPEC.md section 9): lowercase hex SHA-256, or the code of the reason there is none. */
+export type PerToolValue = { hex: string } | { error: ToolSetDigestError['code'] };
+
+/**
+ * One tool's two per-tool digests (SPEC.md section 9): of its contract entry alone and of its extras
+ * alone. `extras` is null when the tool carries no member outside the contract. A digest that cannot
+ * be computed (a number with no double, a lone surrogate, nesting too deep) is `{error}` for that part
+ * only: the other part of the same tool, and the other tools, keep theirs.
+ */
+export interface ToolDigests { name: string; contract: PerToolValue; extras: PerToolValue | null }
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+function projectionValue(name: string, projection: Record<string, unknown>): PerToolValue {
+  try {
+    // Read at the tool's own level (2), as the set digests read it, so the values of its members are at 3.
+    if (deeperThan(projection, 2)) throw new ToolSetDigestError('TSD-DEPTH', `tool ${JSON.stringify(name)} nests deeper than level ${MAX_LEVEL}`);
+    return { hex: sha256Hex(canonical(projection)) };
+  } catch (err) {
+    if (!(err instanceof ToolSetDigestError)) throw err;
+    return { error: err.code };
+  }
+}
+
+/**
+ * The per-tool digests of one tool definition (SPEC.md section 9), for a record of which definition a
+ * decision relied on: the contract digest says what the model read and a call must satisfy, the extras
+ * digest covers annotations such as `readOnlyHint`, titles and `_meta`. Throws `TSD-TOOL` for an entry
+ * that is not a tool and `TSD-TEXT` for a name with a lone surrogate (a row is told apart by its name).
+ */
+export function toolDigests(tool: unknown): ToolDigests {
+  const t = toolObject(tool);
+  const name = t.name as string;
+  canonical(name);
+  const entry: Record<string, unknown> = {
+    name,
+    description: typeof t.description === 'string' ? t.description : '',
+    inputSchema: isPlainObject(t.inputSchema) ? t.inputSchema : {},
+  };
+  if (isPlainObject(t.outputSchema)) entry.outputSchema = t.outputSchema;
+  const extra = Object.fromEntries(Object.entries(t).filter(([key]) => !CONTRACT_MEMBERS.has(key)));
+  return { name, contract: projectionValue(name, entry), extras: Object.keys(extra).length ? projectionValue(name, extra) : null };
+}
+
+const rank = (v: PerToolValue | null): [number, string] => (v === null ? [0, ''] : 'error' in v ? [1, v.error] : [2, v.hex]);
+const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The per-tool digests of every tool (SPEC.md section 9), one row per tool, in the specification's order:
+ * by name in UTF-16 code units, then by contract, then by extras (none, an error, a digest). Two tools
+ * that share a name each keep their own row: unlike the set's extras digest (`TSD-NAME`), a per-tool
+ * digest never needs the name to be unique. Throws `TSD-TOOL` or `TSD-TEXT` as {@link toolDigests} does.
+ * The rows are those of `perTool` in the specification's vectors.
+ */
+export function perToolDigests(tools: readonly unknown[]): ToolDigests[] {
+  return tools.map(toolDigests).sort((a, b) => {
+    const [ca, cb, ea, eb] = [rank(a.contract), rank(b.contract), rank(a.extras), rank(b.extras)];
+    return order(a.name, b.name) || ca[0] - cb[0] || order(ca[1], cb[1]) || ea[0] - eb[0] || order(ea[1], eb[1]);
+  });
+}
+
+/**
+ * Per tool, lowercase hex SHA-256 of its extras alone (SPEC.md section 9), null for a tool that carries
+ * none; the companion of {@link perToolContract}, in the same order as {@link perToolDigests}. Throws
+ * the code of the first tool whose extras digest cannot be computed.
+ */
+export function perToolExtras(tools: readonly unknown[]): Array<{ name: string; extras: string | null }> {
+  return perToolDigests(tools).map(row => {
+    if (row.extras && 'error' in row.extras) throw new ToolSetDigestError(row.extras.error, `the extras of tool ${JSON.stringify(row.name)} have no digest`);
+    return { name: row.name, extras: row.extras ? row.extras.hex : null };
+  });
+}
+
 /** The canonical text of one whole tool definition, or the code of the reason it has none. */
 export function definitionText(tool: unknown): { text?: string; code?: string } {
   try {

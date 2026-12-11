@@ -31,6 +31,51 @@ function windowHit(text, store) {
             return true;
     return false;
 }
+/**
+ * The party a result came from, or a call goes to, when the guard can tell: an MCP server by its name, or the host a
+ * web fetch reads. Undefined for everything else (shell, files, unknown tools), which then gets no exemption below.
+ */
+export function partyKey(toolName, input) {
+    if (toolName.startsWith('mcp__')) {
+        const server = toolName.split('__')[1];
+        return server ? `mcp:${server}` : undefined;
+    }
+    if (toolName === 'WebFetch' && typeof input.url === 'string') {
+        try {
+            return `web:${new URL(input.url).host.toLowerCase()}`;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    return undefined;
+}
+// How much of one outside result is remembered for the exemption. Text past it is simply not exempt.
+export const MAX_SEEN_TEXT = 65_536;
+const partyWindow = (party, window) => fpHash(`${party}\u0000${window}`);
+/**
+ * Every window of an outside result, keyed to the party that sent it. A private-text match that this same party
+ * already sent in this session is not a leak when it goes back to that party: the party has it. Shell output is
+ * private and outside at once and is never recorded here, and the exemption never reaches another destination.
+ */
+export function seenWindows(party, text) {
+    const n = normalizeText(text.slice(0, MAX_SEEN_TEXT));
+    const out = new Set();
+    for (let i = 0; i + WINDOW <= n.length; i++)
+        out.add(partyWindow(party, n.slice(i, i + WINDOW)));
+    return [...out];
+}
+function privateHit(text, store, seen, party) {
+    if (!store.size)
+        return false;
+    const value = normalizeText(text);
+    for (let i = 0; i + WINDOW <= value.length; i++) {
+        const w = value.slice(i, i + WINDOW);
+        if (store.has(fpHash(w)) && !(party && seen.has(partyWindow(party, w))))
+            return true;
+    }
+    return false;
+}
 export function readFp(path) {
     try {
         const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
@@ -45,10 +90,14 @@ export function readFp(path) {
     }
 }
 export function readStores(paths) {
-    return { secret: readFp(paths.secret), fp: readFp(paths.fp), pii: readFp(paths.pii), tok: readFp(paths.tok) };
+    return { secret: readFp(paths.secret), fp: readFp(paths.fp), pii: readFp(paths.pii), tok: readFp(paths.tok), seen: readFp(paths.seen) };
 }
-/** `typed` and adapter-validated routing fields affect only private data and PII. Secrets still use the raw arguments. */
-export function checkLeak(paths, input, typed = [], stores = readStores(paths), dataInput = input) {
+/**
+ * `typed` and adapter-validated routing fields affect only private data and PII. Secrets still use the raw arguments.
+ * `party` (see partyKey) exempts private-text windows that this same party sent earlier in the session; it never
+ * applies to secrets, credential fragments or personal data.
+ */
+export function checkLeak(paths, input, typed = [], stores = readStores(paths), dataInput = input, party) {
     const all = strings(input);
     const scan = scanCandidates(all);
     const cands = scan.values;
@@ -80,7 +129,7 @@ export function checkLeak(paths, input, typed = [], stores = readStores(paths), 
                 }
     if (privateFp.size)
         for (const c of privateCands)
-            if (windowHit(c, privateFp)) {
+            if (privateHit(c, privateFp, stores.seen ?? new Set(), party)) {
                 result.private = true;
                 break;
             }
@@ -91,9 +140,11 @@ export function checkLeak(paths, input, typed = [], stores = readStores(paths), 
  * and the windows that cross from that tail into this call are checked like any other. Only pieces sent back to back
  * through the same argument join; words between them break the run. Returns the new tails.
  */
-export function checkStream(input, tails, stores, dataInput = input) {
+export function checkStream(input, tails, stores, dataInput = input, party) {
     const leak = {};
     const next = {};
+    const seen = stores.seen ?? new Set();
+    const privateWindow = (text) => privateHit(text, stores.fp, seen, party);
     for (const [key, value] of Object.entries(input)) {
         const n = normalizeText(strings(value).join(''));
         if (!n)
@@ -105,14 +156,11 @@ export function checkStream(input, tails, stores, dataInput = input) {
             for (const h of windowsAll(prev.t + n.slice(0, WINDOW - 1))) {
                 if (stores.secret.has(h))
                     leak.secret = 'text from a credential file this session read, sent in pieces';
-                if (data === n && stores.fp.has(h))
-                    leak.private = true;
             }
-            if (data && data !== n)
-                for (const h of windowsAll(prev.t + data.slice(0, WINDOW - 1))) {
-                    if (stores.fp.has(h))
-                        leak.private = true;
-                }
+            if (data === n && privateWindow(prev.t + n.slice(0, WINDOW - 1)))
+                leak.private = true;
+            if (data && data !== n && privateWindow(prev.t + data.slice(0, WINDOW - 1)))
+                leak.private = true;
         }
         if (prev.a) {
             for (const size of TOKEN_WINDOWS) {

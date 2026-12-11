@@ -147,6 +147,8 @@ For `read_file`, `display_file`, `write_file` and `replace_file_content`, config
 When an absolute path points into the authenticated user's default home, the user can name that file using the
 case-sensitive path relative to home, such as `drafts/reply.txt`. Use the full relative path for a file in a
 subdirectory and quote a bare filename without an extension. The file and its content still go through the policy checks.
+For a write or replacement to a file named this way, links and email addresses in the file text are treated as content
+when the policy selects `path` as the destination and treats the tool as a local write (`destructive`).
 
 ## Set up in one command
 
@@ -159,7 +161,7 @@ You need an OpenWebUI admin account and Node.js 22 on the machine that runs Open
 With rootless Docker, setup uses the daemon owner's UID mapping for the gateway's private bind mounts.
 
 ```bash
-npx -y @aimarket/warden@0.40.0 openwebui setup --url http://localhost:3000 --email admin@example.com
+npx -y @aimarket/warden@0.43.1 openwebui setup --url http://localhost:3000 --email admin@example.com
 ```
 
 It asks for the password (or reads `OPENWEBUI_PASSWORD`); an admin API key or JWT in `OPENWEBUI_TOKEN` works instead.
@@ -168,6 +170,20 @@ The admin token is used for the setup and not stored.
 To upgrade, run the new package's `setup` with the same `--dir`. The default gateway package follows the version of
 `setup`, and `check` reports a mismatch. An explicit custom `--package` is saved. To return to the default, pass the
 same exact package version to `--package` that you are running for `setup`.
+
+### MCP servers that need the participant's email
+
+For a server that scopes its results to the signed-in user, pass `--forward-user-email NAME` with the MCP name shown by
+the setup plan. OpenWebUI fills the user ID and email from its account, including during the admin connection check.
+WARDEN generates a dedicated bearer for that connection and forwards only the email as `X-OpenWebUI-User-Email`.
+Keep the bearer in the server-side OpenWebUI connection and the gateway's private `.env`. The upstream uses its
+own credential. WARDEN binds each upstream MCP session to its user. Setup switches the connection only when it
+can list vetted tools through the gateway.
+
+Use `--upstream-network NAME` for each additional, existing Docker network the gateway needs to reach a tool server.
+For example, `--network openwebui_default --upstream-network litellm_default --forward-user-email bitrix` keeps
+OpenWebUI's gateway address on its own network and resolves LiteLLM in its network. These Docker networks are
+recorded in the generated Compose file and reused on later setup runs.
 
 ```mermaid
 flowchart TD
@@ -223,13 +239,15 @@ brought in a page that asks to send the chat out, one where the person asks for 
 
 Afterwards:
 
-- `npx -y @aimarket/warden@0.40.0 openwebui check` runs the same check at any time (exit 0 when nothing is open);
-- labels: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.40.0 warden-mcp gateway labels --config
+- `npx -y @aimarket/warden@0.43.1 openwebui check` checks the Filter, including `guard_builtin_tools`. To verify the
+  terminal wrapper after an OpenWebUI upgrade, make a terminal call from a chat and check the gateway log;
+- labels: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.43.1 warden-mcp gateway labels --config
   /etc/warden/gateway.json` lists the tools chats used without a label; add them to
   `warden-openwebui/state/flow-policy.json` (`outbound`, `destructive`, `private`, `untrusted`), read on every call;
 - after the pilot, `"mode": "deny"` in the same file;
-- `npx -y @aimarket/warden@0.40.0 openwebui undo` puts the original connections back, switches the Filter off and stops the
-  gateway; the files stay.
+- `npx -y @aimarket/warden@0.43.1 openwebui undo` puts the original connections back, switches the Filter off and stops
+  the gateway. The files stay. Restart OpenWebUI to unload WARDEN's in-memory wrappers for its built-in and integrated
+  terminal tools.
 
 What it leaves to you:
 
@@ -273,7 +291,7 @@ networks: { tools: {}, front: {} }
 services:
   warden-gateway:
     image: node:22-bookworm-slim
-    command: ["npx", "-y", "@aimarket/warden@0.40.0", "gateway", "--config", "/etc/warden/gateway.json"]
+    command: ["npx", "-y", "@aimarket/warden@0.43.1", "gateway", "--config", "/etc/warden/gateway.json"]
     environment:
       WARDEN_GATEWAY_TOKEN: ${WARDEN_GATEWAY_TOKEN}
       WARDEN_APPROVE_TOKEN: ${WARDEN_APPROVE_TOKEN}

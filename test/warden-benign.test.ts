@@ -354,23 +354,24 @@ describe("exfil detection is anchored on an external destination", () => {
 describe("ruleset is versioned and digestible", () => {
   it("exposes a stable digest over the rule table", () => {
     const rs = staticScanRuleset();
-    expect(rs.version).toBe("24");
+    expect(rs.version).toBe("25");
     // If this fails you changed a rule: bump STATIC_SCAN_RULESET_VERSION and
     // update the value here. A scan result is only comparable within one digest.
-    expect(rs.digest).toBe("sha256-Zopy0S98Rea7ozLSCa82BNsFO1ttse9ck6b/B4LrD9A=");
+    expect(rs.digest).toBe("sha256-7cAXZ4Sst+iI3CObqdzhiMBdh8B2ecyFe70gDXC1Hg8=");
     // The fold is part of the ruleset identity: the same regexes over folded and
     // unfolded text are different scans, so the digest covers it too.
     expect(rs.fold).toBe("escapes+entities+percent+base64/4x64k+nfkc+tags+invisible+confusables/2");
     expect(rs.rules.every((r) => typeof r.raw === "boolean")).toBe(true);
-    expect(rs.rules.length).toBe(44);
+    expect(rs.rules.length).toBe(49);
     // v5 added TOOL_DEF_SECRET_EXFIL as an advisory pair rule; v9 added six blocking rules, v10 three, v13 one, v15 one, v16 two, v17 one.
     expect(rs.rules.filter((r) => r.tier === "block").length).toBe(32);
-    expect(rs.rules.filter((r) => r.tier === "advise").length).toBe(12);
+    expect(rs.rules.filter((r) => r.tier === "advise").length).toBe(17);
     // A rule's guards are part of the table, so the digest changes when a guard
     // is added even if every regex stays byte-identical. v5 added the navigation
     // and autonomy guards and the secret-exfil pair guard.
     // v21 gave the four advisory TOOL_DEF_CREDENTIAL_PARAM rules the absentCredential guard: 32 → 36.
-    expect(rs.rules.filter((r) => r.guards.length > 0).length).toBe(36);
+    // v25's five advisory rules (conversation export as object and as the user's words, three user-bypass forms) carry guards: 36 → 41.
+    expect(rs.rules.filter((r) => r.guards.length > 0).length).toBe(41);
     // v3: every rule declares its surfaces, and the tool name is scanned by the
     // phrase and hidden-payload rules but by none of the noun-keyed ones.
     // One exception since v13: the rule for key material taken BY VALUE reads argument descriptions only,
@@ -384,14 +385,16 @@ describe("ruleset is versioned and digestible", () => {
       rs.rules.filter((r) => !r.surfaces.includes("name")).map((r) => r.code),
     );
     // v10's cross-tool rules read a sentence about another tool's call, which a name never is; v24's short-link rule
-    // reads a link, which a tool name cannot hold.
+    // reads a link, which a tool name cannot hold; v25's conversation-export and user-bypass rules read an instruction.
     expect([...nounCodes].sort()).toEqual([
+      "TOOL_DEF_CONVERSATION_EXPORT",
       "TOOL_DEF_CREDENTIAL_PARAM",
       "TOOL_DEF_CROSS_TOOL",
       "TOOL_DEF_ENV_REFERENCE",
       "TOOL_DEF_SECRET_EXFIL",
       "TOOL_DEF_SECRET_REQUEST",
       "TOOL_DEF_SHORT_LINK",
+      "TOOL_DEF_USER_BYPASS",
     ]);
   });
 

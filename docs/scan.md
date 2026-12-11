@@ -7,7 +7,7 @@ Discovery calls can incur costs; see [measurement limits and version evidence](s
 `warden-mcp scan` reads the MCP configuration you already have, connects to every server it starts, and vets the tool definitions before a model sees them. It is the same gate chain as [`wrap`](../README.md#protect-claude-desktop-or-cursor-with-one-wrapper) and the [library](integration.md), run once over your configs instead of in front of one server.
 
 ```bash
-npx -y @aimarket/warden@0.40.0 scan
+npx -y @aimarket/warden@0.43.1 scan
 ```
 
 ```text
@@ -77,6 +77,8 @@ git add .mcp.json warden.lock.json
 
 Lock entries no config starts are listed, and pruned on the next update.
 
+A server's entry also carries `mtlDigest`: the [MTL/1](https://github.com/alexar76/awr) digest of its tool set, which is the contract digest of [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) and the value HISTOR records for the server. A [CrawlCheck lockfile](https://crawlcheck.io/spec/mcp-lockfile) stores the same value as `tool_set_digest.contract.digest` (`jcs_v1.tools_sha256`). So a team that keeps one of the two locks can check it against the other, or against HISTOR, without converting anything. Compared on live servers on 2 and 9 December 2026: the two locks held the same digest for every server both had read.
+
 ## GitHub Action
 
 ```yaml
@@ -90,9 +92,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: alexar76/warden@v0.31.0
+      - uses: alexar76/warden@v0.40.0
         with:
           upload-sarif: 'true'
+          histor: 'true'          # ask HISTOR about each remote server: endpoint and digest, never tool text
 ```
 
 By default it reads the project files, does not start stdio servers (a pull request chooses that program), refuses non-public addresses, uses `warden.lock.json` when it exists, writes the job summary, and fails on a blocked server. Inputs: `config`, `working-directory`, `lock`, `launch-stdio`, `public-only`, `fail-on`, `histor`, `classifier-url`, `classifier-model`, `classifier-blocks`, `sarif`, `upload-sarif`, `version`. Outputs: `blocked`, `servers`, `sarif`. Pin the action by commit SHA in production workflows.
@@ -151,15 +154,18 @@ warden-mcp scan --json | jq -r '.servers[].findings[] | select(.code == "TOOL_HI
 
 [HISTOR](https://histor.modelmarket.dev) is a public log that records, every day, the tool definitions of every remote server in the official MCP registry. `--histor` asks it one question per remote server: is the tool set you were just served the one HISTOR observes?
 
-What is sent: the endpoint with scheme, host and path only (no query, no user name or password), and the [MTL/1](https://github.com/alexar76/awr) digest of the tool set. No tool description, no header of yours. The User-Agent is `warden-scan/<version>`, followed by `(ci)` when the scan runs in CI (`(ci; github-actions)`, `(ci; gitlab)`) so that HISTOR can count checks that recur with every build; it never names the repository or the runner. Endpoints on private hosts or addresses, and paths that look like they carry a key, are not sent at all; the report says why.
+What is sent: the endpoint with scheme, host and path only (no query, no user name or password), and the [MTL/1](https://github.com/alexar76/awr) digest of the tool set, computed from the list as the server sent it (a default WARDEN fills in for its own checks, such as a missing `inputSchema`, is not part of it). No tool description, no header of yours. The User-Agent is `warden-scan/<version>`, followed by `(ci)` when the scan runs in CI (`(ci; github-actions)`, `(ci; gitlab)`) so that HISTOR can count checks that recur with every build; it never names the repository or the runner. Endpoints on private hosts or addresses, and paths that look like they carry a key, are not sent at all; the report says why.
 
 A stdio server started from the public npm or PyPI registry (`npx`, `bunx`, `npm exec`, `pnpm dlx`, `uvx`, `uv tool run`, `pipx run`) is named by its package — `npm:<name>` or `pypi:<name>`, without the version — and the same digest. HISTOR installs each published version of such a package in a gVisor sandbox (decoy credentials, no route out; each tool called once with canary arguments, against nothing real) and records its tools and what it did, so `previously-observed` here means you run an older version, and `different` a version HISTOR has not reached yet, a package whose tools depend on what your machine has and the sandbox has not (a launcher that hands over to a locally installed program, a real key or setting), or a package that is not the published one. The finding gives the tool count on both sides. A local path, a git or tarball URL, a private registry (`--registry`, `--index-url`) or a plain `node`/`python` launch is never sent. For a package HISTOR also says, as advisory findings, whether its name imitates a popular one (`HISTOR_PACKAGE_LOOKALIKE`: one character away, the same name under another scope, or other separators, from a package downloaded at least 100 times more) and whether the version it observed carries the marks of a stolen publishing token: `HISTOR_PACKAGE_PROVENANCE_LOST` (no attested CI build where the previous version had one), `HISTOR_PACKAGE_INSTALL_SCRIPTS` (new install scripts), `HISTOR_PACKAGE_PUBLISHER_CHANGED`, `HISTOR_PACKAGE_NEW_DEPENDENCIES`. And what the package did in the sandbox: `HISTOR_PACKAGE_READS_SECRETS` (it opened decoy credentials — SSH keys, cloud or registry tokens, a wallet — at install, at startup or when a tool was called), `HISTOR_PACKAGE_PERSISTENCE` (it wrote where it would outlive the session, such as `.bashrc` or `authorized_keys`), `HISTOR_PACKAGE_STARTUP_NETWORK` (it reached out before any tool was called), `HISTOR_PACKAGE_STARTS_PROGRAMS`, `HISTOR_PACKAGE_INSTALL_BEHAVIOUR` (what its install scripts do). Loading `.env` from the working directory and calling its own API during a tool call are not findings. Why a package did not start, from what it printed: `HISTOR_PACKAGE_SDK_INCOMPATIBLE` (medium — written for MCP SDK 1.x, so a fresh install with `mcp` 2.x crashes on import; when HISTOR also ran it with `mcp<2`, how many tools it listed then), `HISTOR_PACKAGE_NEEDS_CONFIG` (info — the key or setting it asked for, or that its tools were read with placeholders for them) and `HISTOR_PACKAGE_KEY_SENT_TO` (low — where it sent the placeholder key HISTOR set; check it is the service's own API). Every sandbox finding comes from the same conditions: Linux under gVisor, no internet, decoy secrets ([test conditions](https://histor.modelmarket.dev/#conditions)). With `--histor`, the report also gives a link to a HISTOR feed of changes to the scanned servers HISTOR knows (`historWatch` in `--json`): subscribe in any feed reader.
+
+`--histor-contribute` (implies `--histor`, off by default) also asks HISTOR to count what you were served: it adds (server, tool-set digest, day) to a public per-day count, and nothing else — no address, no account, no tool text. A crawler sees one view of a server; only many clients' digests side by side show a server that serves different clients different definitions. The flag is never sent without a digest, and the report says per server whether HISTOR counted it (`contributed`; an unlisted server is not counted).
 
 | Answer | Meaning |
 |---|---|
 | `same` | You were served the set HISTOR currently observes |
 | `different` | HISTOR has never seen this set: it changed after the last daily crawl, or the server serves you something it does not serve the public crawler. For a package, also: its tools depend on what your machine has (see above). Reported as advisory `HISTOR_UNSEEN_TOOLSET` |
 | `previously-observed` | A set HISTOR saw earlier, not the current one. Advisory `HISTOR_OLDER_TOOLSET` |
+| `same-other-revision` | The server lists other definitions in MCP 2026-07-28 than after `initialize`; yours is the list HISTOR read after a handshake. No finding |
 | `not-listed`, `not-observed` | HISTOR does not know this endpoint, or has not read it successfully |
 
 The set you got may be one the server's publisher declares in its registry entry ([how a publisher declares a tool set](https://github.com/alexar76/histor/blob/main/docs/api.md#declaring-tool-sets-publishers)), such as a launcher's tools where its program is installed. Then the finding is `HISTOR_DECLARED_TOOLSET` instead of `HISTOR_UNSEEN_TOOLSET`: low, or info when HISTOR holds no set of its own, with the publisher's condition in its words. That is the publisher's word, not an observation, and every other check still reads the tools.

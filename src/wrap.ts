@@ -3,20 +3,51 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { constants } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { Warden, FilePinStore, pinToolsHash, displaySafe, StaticScanGate, isSensitiveTool } from './index.js';
 import type { ToolDef, WardenVerdict } from './types.js';
 import { WrapFrames, readFrames } from './wrap-wire.js';
 import { loadWrapFeed, wrapLogger, wrapServer, type WrapOptions } from './wrap-cli.js';
+import { appendCallRecord, callRecord } from './call-record.js';
 import { observe, observedServerInfo, vetAndPin, observationPath, WardenBlock, type Observation } from './wrap-state.js';
 import { readState } from './state.js';
-import { listAllTools } from './tool-list.js';
+import { readToolList } from './tool-list.js';
 import { screenResult, annotateResult, resultNotice } from './result-screen.js';
 import { flowPre, flowPost, flowApproval, flowScreenValidation, screenCall, screenResponseStamp, screenObservation, loadPolicy } from './flow-guard.js';
 import { screenLease } from './wrap-screen.js';
 import { ATOMIC_SCREEN_PROTOCOL, ATOMIC_SCREEN_PREPARE, ATOMIC_SCREEN_COMMIT, ATOMIC_SCREEN_CANCEL, atomicScreenPrepared, atomicScreenReceipt, type AtomicScreenPrepared } from './atomic-screen.js';
 import { annotationReview } from './annotation-review.js';
-import { checkSignedRevision } from './signed-revision.js';
+import { checkSignedRevision, supp06ManifestDigest } from './signed-revision.js';
+import { checkDeclaredSet, type DeclaredSetVerdict } from './declared-set.js';
 import { Masker, MaskRefusal, loadMaskConfig, maskSummary, withMaskNote } from './mask.js';
+
+const HISTOR_FRESH_MS = 60_000;
+const HISTOR_ERROR_RETRY_MS = 5_000;
+type HistorVerdict = DeclaredSetVerdict | Awaited<ReturnType<typeof checkSignedRevision>>;
+interface HistorCacheEntry { key: string; expiresAt: number; result: Promise<HistorVerdict> }
+
+/** One entry per gate and connection. Concurrent callers for the same digest share a refresh. */
+function historVerdictCache() {
+  let cached: HistorCacheEntry | undefined;
+  return (key: string, check: () => Promise<HistorVerdict>): HistorCacheEntry => {
+    if (cached?.key === key && performance.now() < cached.expiresAt) return cached;
+    // Until HISTOR replies, callers await the pending promise. Each promise updates only its own entry.
+    const entry: HistorCacheEntry = {
+      key,
+      expiresAt: Infinity,
+      result: check().then(verdict => {
+        const ttl = !verdict.ok && verdict.reason === 'histor_error' ? HISTOR_ERROR_RETRY_MS : HISTOR_FRESH_MS;
+        entry.expiresAt = performance.now() + ttl;
+        return verdict;
+      }, err => {
+        entry.expiresAt = 0;
+        throw err;
+      }),
+    };
+    cached = entry;
+    return entry;
+  };
+}
 
 type Message = { jsonrpc: '2.0'; id?: string | number | null; method?: string; params?: Record<string, unknown>; result?: any; error?: unknown };
 // How long a call waits for a person to answer the approval form before it is refused.
@@ -37,10 +68,10 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
   const feed = await loadWrapFeed(opts), store = new FilePinStore(join(opts.stateDir, 'pins'));
   const warden = Warden.create({ policy: opts.policy, threatFeed: feed, store });
   if (opts.verdictLog) mkdirSync(dirname(opts.verdictLog), { recursive: true, mode: 0o700 });
-  const record = (verdict: WardenVerdict) => {
+  const record = (verdict: WardenVerdict, extra?: Record<string, unknown>) => {
     process.stderr.write(`warden: ${opts.auditOnly ? 'AUDIT-ONLY ' : ''}${verdict.allow ? 'ALLOW' : 'BLOCK'} ${displaySafe(server.id)} decidedBy=${displaySafe(verdict.decidedBy ?? '-')} score=${verdict.score.toFixed(2)} ${verdict.findings.map(f => `${displaySafe(f.code)}${f.tool ? `(${displaySafe(f.tool)})` : ''}`).join(' ')}\n`);
     if (opts.verdictLog) appendFileSync(opts.verdictLog, JSON.stringify({ timestamp: new Date().toISOString(), serverId: server.id,
-      mode: opts.auditOnly ? 'AUDIT-ONLY' : 'ENFORCE', ...verdict }) + '\n', { mode: 0o600 });
+      mode: opts.auditOnly ? 'AUDIT-ONLY' : 'ENFORCE', ...verdict, ...extra }) + '\n', { mode: 0o600 });
   };
   // Masking (mask.ts): one session for this connection; this server is the origin of every value it returns, and the
   // only destination its placeholders go back to unless the policy names more.
@@ -60,7 +91,7 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
   let quarantineKind: 'start' | 'changed' | 'blocked' | 'error' = 'start';
   let blockReason = blockedLaunch ? (prior?.revoked ? 'Approval revoked; run warden-mcp pins status --id ' + server.id : reason(launch)) : '';
   let visible: ToolDef[] = [];
-  let refresh: Promise<ToolDef[]> | undefined;
+  let refresh: ReturnType<typeof readToolList> | undefined;
   const prefix = `warden:${randomUUID()}:`;
   let seq = 0;
   const pending = new Map<string, { resolve: (value: { result: any; bytes: number }) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; screen?: true }>();
@@ -74,8 +105,16 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
   const flowTool = (tool: string) => `mcp__${opts.flow}__${tool}`;
   // Local to this child connection, never a persisted allowlist or a replacement for per-call guards.
   const reviewedAnnotations = new Set<string>();
-  /** Cached SUPP-06 gate for the current tools/list hash (``--histor-revision``). */
-  let revisionGateCache: { key: string; verdict: Awaited<ReturnType<typeof checkSignedRevision>> } | undefined;
+  const revisionVerdict = historVerdictCache(), declaredVerdict = historVerdictCache();
+  const historDeadline = async (entry: HistorCacheEntry, label: string, tool: string): Promise<number> => {
+    const verdict = await entry.result;
+    if (!verdict.ok) {
+      const detail = `WARDEN ${label}: ${verdict.reason}: ${verdict.detail}`;
+      if (opts.auditOnly) log.warn(detail);
+      else throw new Error(`${detail}; ${displaySafe(tool, 200)} was not run`);
+    }
+    return entry.expiresAt;
+  };
   let activeChecks = 0;
   // What the client said it can do in its initialize request: `elicitation` is how this proxy asks a person.
   let clientCapabilities: Record<string, unknown> = {};
@@ -200,18 +239,17 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
         observation: { name: opts.screenRead, arguments: opts.screenReadInput ?? {} }, action: { name: tool, arguments: args } } })); }
       catch (err) { clearTimeout(timer); pending.delete(id); reject(err); }
     });
-    const listAll = (): Promise<ToolDef[]> => listAllTools(requestPage);
-    const check = (forceFresh = false): Promise<ToolDef[]> => {
+    const check = (forceFresh = false): ReturnType<typeof readToolList> => {
       if (refresh && !forceFresh) return refresh;
       const epoch = generation;
       const work = (async () => {
-        const tools = await listAll();
+        const { tools, observed } = await readToolList(requestPage);
         const verdict = await vetAndPin(opts.stateDir, server, tools, opts.policy, store, warden, feed, opts.auditOnly, () => epoch === generation && !closing, record, serverInfo);
         if (!opts.auditOnly && epoch !== generation) throw new WardenBlock('tools changed, blocked by WARDEN during verification');
         if (!opts.auditOnly && !verdict.allow) throw new WardenBlock(reason(verdict));
         if (closing) throw new Error('MCP connection closing');
         blockReason = ''; quarantined = false;
-        return opts.auditOnly ? tools : tools.filter(t => verdict.allowedTools.includes(t.name));
+        return { tools: opts.auditOnly ? tools : tools.filter(t => verdict.allowedTools.includes(t.name)), observed };
       })();
       refresh = work;
       void work.then(() => { if (refresh === work) refresh = undefined; }, e => {
@@ -223,7 +261,7 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
     };
     // A pre-approval list may already be in flight with an old snapshot. Wait for
     // it to finish, then issue a NEW RPC; approving that old refresh is not fresh review.
-    const checkAfterApproval = async (): Promise<ToolDef[]> => {
+    const checkAfterApproval = async () => {
       if (refresh) await refresh;
       return check(true);
     };
@@ -278,7 +316,7 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
         activeChecks++;
         try {
           if (msg.method === 'tools/list') {
-            const tools = await check();
+            const { tools } = await check();
             if (!opts.auditOnly && quarantined) throw new Error(blockReason || 'tools changed, blocked by WARDEN');
             visible = tools;
             send({ jsonrpc: '2.0', id: msg.id, result: { tools } });
@@ -295,32 +333,31 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
             let atomic: AtomicScreenPrepared | undefined;
             try {
               const epoch = generation;
-              const current = await check();
+              const { tools: current, observed } = await check();
               const def = current.find(t => t.name === name);
               if (!opts.auditOnly && (quarantined || epoch !== generation || !def || !seen || pinToolsHash([def]) !== pinToolsHash([seen]))) throw new Error('tool blocked by WARDEN: definition changed since exposure');
               if (tracked.size >= 256 || tracked.has(msg.id)) throw new Error('Too many or duplicate pending MCP requests');
               const tool = String(name);
               if (msg.params?.arguments !== undefined && (!msg.params.arguments || typeof msg.params.arguments !== 'object' || Array.isArray(msg.params.arguments))) throw new Error('Invalid MCP tool arguments: expected a JSON object');
               const args = msg.params?.arguments && typeof msg.params.arguments === 'object' && !Array.isArray(msg.params.arguments) ? msg.params.arguments as Record<string, unknown> : {};
-              // SUPP-06: before a privileged tools/call, the served tools/list must match the publisher-signed tip.
-              const privilegedCall = opts.historRevisionAll || isSensitiveTool(tool, opts.policy);
-              if (opts.historRevision && privilegedCall) {
-                const tools = current as unknown as Record<string, unknown>[];
-                const cacheKey = pinToolsHash(current);
-                if (revisionGateCache?.key !== cacheKey) {
-                  const verdict = await checkSignedRevision(
-                    { name: opts.historRevision, tools },
-                    { historUrl: opts.historUrl, timeoutMs: 10_000 },
-                  );
-                  revisionGateCache = { key: cacheKey, verdict };
+              const sensitive = isSensitiveTool(tool, opts.policy);
+              const revisionName = opts.historRevisionAll || sensitive ? opts.historRevision : undefined;
+              const declaredName = opts.historDeclaredAll || sensitive ? opts.historDeclared : undefined;
+              const checkHistor = async (): Promise<number> => {
+                const options = { historUrl: opts.historUrl, timeoutMs: 10_000 };
+                let deadline = Infinity;
+                if (revisionName) {
+                  const entry = revisionVerdict(supp06ManifestDigest(observed), () => checkSignedRevision({ name: revisionName, tools: observed }, options));
+                  deadline = await historDeadline(entry, 'SUPP-06', tool);
                 }
-                const v = revisionGateCache.verdict;
-                if (!v.ok) {
-                  const detail = `WARDEN SUPP-06: ${v.reason}: ${v.detail}`;
-                  if (opts.auditOnly) log.warn(detail);
-                  else throw new Error(`${detail}; ${displaySafe(tool, 200)} was not run`);
+                if (declaredName) {
+                  // The publisher declares the whole list as served: digest it before defaults are filled in or a tool is hidden.
+                  const entry = declaredVerdict(supp06ManifestDigest(observed), () => checkDeclaredSet({ name: declaredName, tools: observed }, options));
+                  deadline = Math.min(deadline, await historDeadline(entry, 'declared set', tool));
                 }
-              }
+                return deadline;
+              };
+              let historValidUntil = revisionName || declaredName ? await checkHistor() : Infinity;
               const isGui = !!opts.flow && !!screenCall(flowTool(tool), args, { v: 1, untrusted: [], private: [], notified: false, full: false });
               if (isGui && opts.screenAtomic && (!['ask', 'deny'].includes(loadPolicy().mode) || Object.keys(msg).some(k => !['jsonrpc', 'id', 'method', 'params'].includes(k)) || Object.keys(msg.params ?? {}).some(k => !['name', 'arguments'].includes(k)))) throw new Error('Atomic screen requires enforcing flow policy and exact call schema; action was not run');
               if (isGui && opts.screenAtomic && displaySafe(JSON.stringify(args), 100_000).length > 1500) throw new Error('Atomic action arguments exceed the complete approval preview limit; action was not run');
@@ -342,9 +379,11 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
                 return stamp;
               };
               const atomicTarget = isGui && opts.screenAtomic ? await observeTarget() : undefined;
+              // A second HISTOR lookup or screen preparation may have outlasted the first verdict.
+              if (!opts.auditOnly && performance.now() >= historValidUntil) historValidUntil = await checkHistor();
               // A call that needs a person's yes: a tool the operator marked sensitive, or a send the flow guard asks about.
               const reasons: string[] = [];
-              if (isSensitiveTool(tool, opts.policy)) reasons.push(`${displaySafe(tool, 200)} matches policy.sensitiveToolPatterns: every call to it needs a person's approval.`);
+              if (sensitive) reasons.push(`${displaySafe(tool, 200)} matches policy.sensitiveToolPatterns: every call to it needs a person's approval.`);
               const flowPolicy = opts.flow ? loadPolicy() : undefined;
               const annotation = flowPolicy && opts.flow ? annotationReview(server, current, tool, opts.flow, flowPolicy, opts.policy.capabilityBindings) : undefined;
               const firstAnnotationUse = annotation && !reviewedAnnotations.has(annotation.key) ? annotation : undefined;
@@ -385,9 +424,11 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
                 humanApproved = true;
                 // The person approved the definition the client was shown; it must still be the one that runs.
                 if (quarantined || epoch !== generation) throw new Error('tool blocked by WARDEN: definitions changed while waiting for approval; list tools again');
+                if (revisionName || declaredName) historValidUntil = await checkHistor();
                 if (targetBefore || annotationEnforced) {
                   const reviewed = await checkAfterApproval();
-                  if (quarantined || epoch !== generation || pinToolsHash(reviewed) !== pinToolsHash(current)) throw new Error('WARDEN: definitions changed since the approval prompt; action was not run');
+                  if (quarantined || epoch !== generation || pinToolsHash(reviewed.tools) !== pinToolsHash(current) ||
+                      ((revisionName || declaredName) && supp06ManifestDigest(reviewed.observed) !== supp06ManifestDigest(observed))) throw new Error('WARDEN: definitions changed since the approval prompt; action was not run');
                 }
                 if (targetBefore && await observeTarget() !== targetBefore) throw new Error('WARDEN: screen target or context changed since approval was requested; action was not run');
                 if (targetBefore) {
@@ -405,12 +446,23 @@ export async function runWrap(opts: WrapOptions): Promise<number> {
                   if (updated && JSON.stringify(updated) !== JSON.stringify(initialFlowBasis)) throw new Error('WARDEN: the risk context changed while annotation approval was pending; a new review is required and the action was not run');
                 }
               }
+              // Keep the final flow and screen checks adjacent to dispatch, including when they run slowly.
+              if (!opts.auditOnly && performance.now() >= historValidUntil) throw new Error('WARDEN: HISTOR verification expired before execution; the tool was not run');
               if (wait.cancelled) throw new CallCancelled();
               if (quarantined || epoch !== generation) throw new Error('WARDEN: definitions changed before execution');
               if (atomic && atomic.expiresAt <= Date.now()) throw new Error('Atomic approval expired; action was not run');
               if (annotationEnforced && humanApproved) reviewedAnnotations.add(firstAnnotationUse.key);
               // The checks above judged what the model wrote; the server gets the real values the policy lets it have.
               const sendArgs = restoreIn(args, tool);
+              // Opt-in: which definition, hint included, this call relied on. Written before the call is sent, so
+              // a promised record that cannot be written refuses the call rather than leaving it unrecorded. The
+              // digests are of the definition as the server sent it (`observed`), not WARDEN's normalised copy, so
+              // they match the reference implementation and HISTOR. A call with no definition (audit-only forwards
+              // unknown tools) gets no record: nothing says which definition it relied on, and a flag that only
+              // records must not change what audit-only lets through.
+              const served = opts.callRecord ? observed.find(t => t.name === name) : undefined;
+              if (opts.callRecord && served) appendCallRecord(opts.callRecord, callRecord({ server: opts.flow ?? server.id, definition: served,
+                ...(serverInfo ? { serverInfo } : {}), ...(flowSession ? { session: flowSession } : {}) }));
               tracked.set(msg.id, { kind: 'call', generation, tool, args, screenRelease: releaseScreen, atomic });
               releaseScreen = undefined;
               // Forward the inspected object: ignored duplicate JSON fields must not carry hidden bytes.

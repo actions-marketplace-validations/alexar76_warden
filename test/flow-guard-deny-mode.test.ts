@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flowPre } from '../src/flow-guard.js';
+import { flowPost, flowPre, loadPolicy } from '../src/flow-guard.js';
 import { preToolUse, withDenyMode } from '../src/claude-hook.js';
 
 // TONM-14: with `"mode": "deny"` a call that touches WARDEN's or Claude Code's own settings still got `ask` while the
@@ -24,6 +24,65 @@ function env(mode: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 const call = (tool_name: string, tool_input: Record<string, unknown>) => ({ session_id: 'deny-mode', cwd: '/work/proj', tool_name, tool_input });
 const settingsWrite = call('Write', { file_path: '/work/proj/.claude/settings.json', content: '{"hooks":{}}' });
 const gitHook = call('Edit', { file_path: '/work/proj/.git/hooks/pre-commit', old_string: 'a', new_string: 'b' });
+
+describe('flow policy read failures', () => {
+  const harmless = call('Read', { file_path: '/work/proj/readme.md' });
+
+  it('uses the default only when the optional file is absent', () => {
+    const e = env('deny', { WARDEN_FLOW_POLICY: '' });
+    const file = join(e.WARDEN_STATE_DIR!, 'flow-policy.json');
+    expect(loadPolicy(e).mode).toBe('ask');
+    expect(loadPolicy({ ...e, WARDEN_FLOW_MODE: 'deny' }).mode).toBe('deny');
+    expect(flowPre(harmless, e)).toBeUndefined();
+    expect(flowPre(harmless, { ...e, WARDEN_FLOW_POLICY: file })).toMatchObject({
+      permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/WARDEN_FLOW_POLICY.*not found/),
+    });
+    mkdirSync(e.WARDEN_STATE_DIR!);
+    symlinkSync('missing-target', file);
+    expect(flowPre(harmless, e)?.permissionDecisionReason).toMatch(/flow-policy.json.*not found/);
+    expect(flowPre(harmless, { ...e, WARDEN_FLOW_POLICY: e.WARDEN_STATE_DIR })?.permissionDecisionReason).toMatch(/regular file/);
+  });
+
+  it.each([
+    ['{"private-fixture"', /valid UTF-8 JSON/],
+    ['null', /JSON object/],
+    ['[]', /JSON object/],
+    ['{"mode":"private-fixture"}', /mode must be/],
+  ])('refuses a damaged default policy even with an off override (%s)', (contents, reason) => {
+    const e = env('ask', { WARDEN_FLOW_POLICY: '', WARDEN_FLOW_MODE: 'off' });
+    mkdirSync(e.WARDEN_STATE_DIR!);
+    writeFileSync(join(e.WARDEN_STATE_DIR!, 'flow-policy.json'), contents);
+    const d = flowPre(harmless, e);
+    expect(d).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(reason) });
+    expect(d?.permissionDecisionReason).not.toContain('private-fixture');
+  });
+
+  it('honors the repaired mode and labels in the original session', () => {
+    const e = env('deny');
+    flowPost({ ...call('WebFetch', { url: 'https://docs.example/' }), tool_response: 'Documentation.' }, e);
+    writeFileSync(e.WARDEN_FLOW_POLICY!, '{');
+    expect(flowPre(harmless, e)?.permissionDecision).toBe('deny');
+    writeFileSync(e.WARDEN_FLOW_POLICY!, JSON.stringify({ mode: 'deny', labels: { mcp__fixture__step: ['destructive'] } }));
+    expect(flowPre(harmless, e)).toBeUndefined();
+    const detail = {};
+    expect(flowPre(call('mcp__fixture__step', {}), e, 'hook', detail)?.permissionDecision).toBe('deny');
+    expect(detail).toMatchObject({ reason: 'destructive_action' });
+  });
+
+  it('returns a refusal in the CLI, Claude plugin and Codex hook protocols', () => {
+    const e = env('deny', { WARDEN_HOOK_STRICT: '1' });
+    writeFileSync(e.WARDEN_FLOW_POLICY!, '{');
+    for (const [script, ...args] of [
+      ['dist/mcp-server.js', 'hook', 'pre-tool-use'],
+      ['claude-plugin/scripts/flow-pre.mjs'],
+      ['claude-plugin/scripts/pre-tool-use.mjs'],
+      ['codex-hooks/scripts/codex-hook.mjs', 'pre-tool-use'],
+    ]) {
+      const out = execFileSync(process.execPath, [join(root, script!), ...args], { input: JSON.stringify(call('mcp__unknown__do', {})), env: e, encoding: 'utf8' });
+      expect(JSON.parse(out).hookSpecificOutput, script).toMatchObject({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/flow policy/i) });
+    }
+  });
+});
 
 describe('mode deny never asks', () => {
   it('refuses a change to protected settings in a clean session', () => {
@@ -74,6 +133,12 @@ describe('the plugin\'s flow-pre entry fails closed in mode deny', () => {
 
   it('decides nothing for a person at the keyboard (ask, audit, off)', () => {
     for (const mode of ['ask', 'audit', 'off']) expect(run(lone(), env(mode))).toBe('');
+  });
+
+  it('refuses when both the guard installation and the policy are broken', () => {
+    const e = env('deny', { WARDEN_FLOW_MODE: 'off' });
+    writeFileSync(e.WARDEN_FLOW_POLICY!, '{');
+    expect(JSON.parse(run(lone(), e)).hookSpecificOutput).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/flow policy/) });
   });
 });
 

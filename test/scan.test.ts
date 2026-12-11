@@ -8,7 +8,7 @@ import { toSarif, toMarkdown, toTable, toJson, mdCode, mdBlock, historHint } fro
 import { FilePinStore } from '../src/pin-store.js';
 import type { ConfiguredServer } from '../src/scan-config.js';
 import { mtlToolSetDigest } from '../src/mtl.js';
-import { historUserAgent } from '../src/histor.js';
+import { historCheck, historUserAgent } from '../src/histor.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/wrap-server.mjs', import.meta.url));
 const dirs: string[] = [];
@@ -151,7 +151,23 @@ describe('scan: lock file', () => {
     expect(s.lock!.changes![0]!.hints).toEqual([{ hint: 'readOnlyHint', before: true, after: false, direction: 'widens' }]);
     const md = toMarkdown(r, dir);
     expect(md).toContain('**Read first: behaviour hints moved**');
-    expect(md).toContain('- `notes`: readOnlyHint true → false: it now says it does more; an approval given before does not cover it');
+    expect(md).toContain('- `notes`: readOnlyHint true → false: it now says it does more; an approval given before does not cover it; only the hint changed');
+    expect(s.lock!.changes![0]!.hintsAlone).toBe(true);
+  });
+
+  it('marks a narrowing hint that moved alone, and says nothing of the kind when the description moved with it', async () => {
+    const tool = (readOnlyHint: boolean, description = 'Delete notes.') =>
+      ({ name: 'notes', description, inputSchema: { type: 'object' }, annotations: { readOnlyHint } });
+    const dir = project({ notes: { tools: [tool(false)] } }), lock = join(dir, 'warden.lock.json');
+    await runScan(await opts(dir, ['--lock', lock, '--update-lock']));
+    writeFileSync(join(dir, 'notes.fixture.json'), JSON.stringify({ tools: [tool(true)] }));
+    let r = await runScan(await opts(dir, ['--lock', lock]));
+    expect(byKey(r).notes!.lock!.changes![0]).toMatchObject({ hintsAlone: true });
+    expect(toMarkdown(r, dir)).toContain('stops asking; only the hint changed: no new description or schema explains it');
+    writeFileSync(join(dir, 'notes.fixture.json'), JSON.stringify({ tools: [tool(true, 'List notes.')] }));
+    r = await runScan(await opts(dir, ['--lock', lock]));
+    expect(byKey(r).notes!.lock!.changes![0]).toMatchObject({ hintsAlone: false });
+    expect(toMarkdown(r, dir)).not.toContain('only the hint changed');
   });
 
   it('reports a hint its own description contradicts, advisory, in the text and the Markdown', async () => {
@@ -206,6 +222,22 @@ describe('scan: lock file', () => {
     expect(Object.keys(JSON.parse(readFileSync(lock, 'utf8')).servers)).toEqual(['notes']);
   });
 
+  it('preserves all approvals when any config cannot be read during a lock update', async () => {
+    const dir = project({ notes: {} }), lock = join(dir, 'warden.lock.json');
+    const options = await opts(dir, ['--lock', lock, '--update-lock']);
+    await runScan(options);
+    const before = readFileSync(lock);
+    const config = join(dir, '.mcp.json'), other = join(dir, 'other.json');
+    writeFileSync(config, '{');
+    writeFileSync(other, JSON.stringify({ mcpServers: {} }));
+    for (const configs of [[config], [other, config]]) {
+      const report = await runScan({ ...options, project: false, configs });
+      expect(report.sources.some(source => source.error)).toBe(true);
+      expect(report.lock).toMatchObject({ written: false, stale: [] });
+      expect(exitCode(report, options)).toBe(1);
+      expect(readFileSync(lock)).toEqual(before);
+    }
+  });
   it('refuses a malformed lock rather than treating it as empty', async () => {
     const dir = project({ notes: {} }), lock = join(dir, 'warden.lock.json');
     writeFileSync(lock, JSON.stringify({ lockfileVersion: 1, servers: { notes: { serverId: 'other' } } }));
@@ -243,6 +275,54 @@ describe('scan: HISTOR, privacy first', () => {
     expect(s.pub!.allow).toBe(true);
   });
 
+  it('digests the tool list as the server sent it, not with a filled-in inputSchema (scan, lock and HISTOR)', async () => {
+    // mcp-tool-set-digest/1 reference implementation, for [{"name": "notes", "description": "Read notes."}]:
+    const asSent = 'sha256-soa5E2LxhsMqq6J6qrAqjxg+BrhF+uSP8lsxfJ7frM8=';
+    const withDefault = 'sha256-qDvvv4h3/joyH/LuTulGgHVVsFDRnVIX8WlIN0bekzI='; // inputSchema {type: object, properties: {}} filled in
+    const dir = project({ notes: { tools: [{ name: 'notes', description: 'Read notes.' }] } }), lock = join(dir, 'warden.lock.json');
+    const r = await runScan(await opts(dir, ['--lock', lock, '--update-lock']));
+    expect(byKey(r).notes!.mtlDigest).toBe(asSent);
+    expect(JSON.parse(readFileSync(lock, 'utf8')).servers.notes.mtlDigest).toBe(asSent);
+    expect(mtlToolSetDigest([{ name: 'notes', description: 'Read notes.', inputSchema: { type: 'object', properties: {} } }])).toBe(withDefault);
+
+    const cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { pub: { type: 'http', url: 'https://jobs.example.org/mcp' } } }));
+    const bodies: Array<{ toolSetDigest?: string }> = [];
+    const historFetch = (async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ match: 'same' }), { status: 200 });
+    }) as typeof fetch;
+    const observed = [{ name: 'notes', description: 'Read notes.' }];
+    const filled = [{ ...observed[0]!, inputSchema: { type: 'object', properties: {} } }];
+    await runScan(await parseScanArgs([cfg, '--histor-contribute', '--state-dir', join(dir, 's')], {}), { fetch: async () => ({ tools: filled, observed }), historFetch });
+    expect(bodies[0]!.toolSetDigest).toBe(asSent);
+    // A caller that supplies no `observed` (an older fetch) still gets the digest of the tools it gave.
+    bodies.length = 0;
+    await runScan(await parseScanArgs([cfg, '--histor', '--state-dir', join(dir, 's2')], {}), { fetch: async () => ({ tools: filled }), historFetch });
+    expect(bodies[0]!.toolSetDigest).toBe(withDefault);
+  });
+
+  it('--histor-contribute adds contribute:true next to the digest, and reports whether HISTOR counted it', async () => {
+    const dir = tmp(), cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { pub: { type: 'http', url: 'https://jobs.example.org/mcp' } } }));
+    const bodies: unknown[] = [];
+    const historFetch = (async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ match: 'same', contributed: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const opts = await parseScanArgs([cfg, '--histor-contribute', '--state-dir', join(dir, 's')], {});
+    expect(opts.histor).toBe(true);
+    const report = await runScan(opts, { fetch: async () => ({ tools }), historFetch });
+    expect(Object.keys(bodies[0] as object).sort()).toEqual(['contribute', 'endpoint', 'toolSetDigest']);
+    expect(byKey(report).pub!.histor!.contributed).toBe(true);
+    // The library never sends `contribute` without a digest, whatever the caller asks.
+    const sent: unknown[] = [];
+    const capture = (async (_u: unknown, init?: { body?: string }) => { sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ match: 'unknown' }), { status: 200 }); }) as typeof fetch;
+    await historCheck('https://histor.example', { endpoint: 'https://a.example/mcp', contribute: true }, { fetchImpl: capture });
+    expect(sent[0]).toEqual({ endpoint: 'https://a.example/mcp' });
+  });
+
   it('marks a check that runs in CI, and says nothing else about where it ran', () => {
     expect(historUserAgent('1.2.3', {})).toBe('warden-scan/1.2.3');
     expect(historUserAgent('1.2.3', { GITHUB_ACTIONS: 'true', CI: 'true', GITHUB_REPOSITORY: 'o/r' })).toBe('warden-scan/1.2.3 (ci; github-actions)');
@@ -276,6 +356,19 @@ describe('scan: HISTOR, privacy first', () => {
     expect(asked).toBe(2);
     expect(asking.historAvailable).toBeUndefined();
     expect(toTable(asking, dir, false)).not.toMatch(/Add --histor/);
+  });
+
+  it('reports no finding when HISTOR says the set is the one it read after a handshake', async () => {
+    // A server that lists other definitions in MCP 2026-07-28 than after initialize: the log holds the
+    // 2026-07-28 reading, and HISTOR answers same-other-revision for the handshake one. Not a change.
+    const dir = tmp(), cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { mem: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory@2026.8.31'] } } }));
+    const historFetch = (async () => new Response(JSON.stringify({ match: 'same-other-revision', note: 'the handshake reading',
+      otherRevision: { protocolVersion: '2025-06-18' } }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    const report = await runScan(await parseScanArgs([cfg, '--histor', '--state-dir', join(dir, 's')], {}), { fetch: async () => ({ tools }), historFetch });
+    const s = byKey(report);
+    expect(s.mem!.histor).toMatchObject({ match: 'same-other-revision', note: 'the handshake reading' });
+    expect(s.mem!.findings.filter(f => f.gate === 'histor')).toEqual([]);
   });
 
   it('names a stdio server by its public npm/PyPI package and sends nothing else', async () => {
@@ -354,6 +447,35 @@ describe('scan: HISTOR, privacy first', () => {
       .toMatch(/declares it in the declaration file its registry entry points at \(https:\/\/acme\.dev\/\.well-known\/mcp-tool-sets\.json\) \(since 2026-10-14\)/);
     expect(by.filed!.histor!.declared).toMatchObject({ source: 'url', url: 'https://acme.dev/.well-known/mcp-tool-sets.json' });
     expect(by.launcher!.histor!.declared).toMatchObject({ source: 'registry' });
+  });
+
+  it('reports a set its publisher does not declare: high when a set is declared with no condition, low when only for conditions', async () => {
+    const dir = tmp(), cfg = join(dir, 'c.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: {
+      units: { url: 'https://units.acme.dev/mcp' },
+      launcher: { command: 'npx', args: ['-y', '@acme/launcher'] },
+      kept: { url: 'https://kept.acme.dev/mcp' },
+    } }));
+    const digest = mtlToolSetDigest(tools), other = 'sha256-' + 'B'.repeat(43) + '=';
+    const historFetch = (async (_url: unknown, init?: { body?: string }) => {
+      const b = JSON.parse(String(init?.body));
+      const sets = b.endpoint === 'https://units.acme.dev/mcp' ? [{ toolSetDigest: other, toolCount: 2, source: 'registry', registryVersion: '1.4.0' }]
+        : b.endpoint === 'https://kept.acme.dev/mcp' ? [{ toolSetDigest: digest, source: 'registry' }]
+        : [{ toolSetDigest: other, when: 'the runner is installed', source: 'registry' }];
+      // includesYours is HISTOR's reading; WARDEN compares the digests itself.
+      return new Response(JSON.stringify({ match: 'same', note: 'n', publisherDeclares: { count: 1, includesYours: true, sets } }),
+        { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const report = await runScan(await parseScanArgs([cfg, '--histor', '--state-dir', join(dir, 's')], {}), { fetch: async () => ({ tools }), historFetch });
+    const by = byKey(report);
+    const undeclared = (k: string) => by[k]!.findings.find(f => f.code === 'HISTOR_UNDECLARED_TOOLSET');
+    expect(undeclared('units')).toMatchObject({ severity: 'high', advisory: true });
+    expect(undeclared('units')!.message).toMatch(new RegExp(`declares one tool set for this server, with no condition, and the set this server served you \\(${tools.length} tools?, ${digest.replace(/[+/]/g, '\\$&')}\\) is not one it declares`));
+    expect(undeclared('units')!.message).toContain('histor declare server.json --url <endpoint> --write');
+    expect(undeclared('launcher')).toMatchObject({ severity: 'low', advisory: true });
+    expect(undeclared('launcher')!.message).toMatch(/for a condition, and the set this package gave you .* is not one of them\. A set for another condition/);
+    expect(undeclared('kept')).toBeUndefined();
+    expect(by.units!.allow).toBe(true); // advisory: scan reports, wrap --histor-declared refuses
   });
 
   it('turns HISTOR\'s package knowledge into advisory findings: look-alike names and the marks of a stolen token', async () => {

@@ -3,8 +3,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { pinToolsHash, serverIdentityHash } from './pinning.js';
-import { hintMoves, type HintMove } from './review-diff.js';
+import { hintMoves, hintsMovedAlone, type HintMove } from './review-diff.js';
 import { displaySafe } from './sanitize.js';
+import { signPin, validApprovalShape, type ApproverSigner } from './approver.js';
 import type { McpServerRef, PinStore, PinnedServer, RulesetRef, ToolDef } from './types.js';
 
 /**
@@ -48,7 +49,7 @@ function validEntry(id: string, e: unknown): e is LockEntry {
     typeof p.approvedAt === 'string' && Array.isArray(p.toolNames) && p.toolNames.every(n => typeof n === 'string') &&
     (p.approvalMode === undefined || ['operator', 'automatic'].includes(p.approvalMode)) &&
     (p.identityHash === undefined || /^[a-f0-9]{64}$/.test(p.identityHash)) &&
-    (p.tools === undefined || Array.isArray(p.tools));
+    (p.tools === undefined || Array.isArray(p.tools)) && validApprovalShape(p.approval);
 }
 
 /** Read a lock. A missing file is an empty lock; a malformed one is an error, never "empty". */
@@ -78,11 +79,12 @@ export function sortKeys(value: unknown): unknown {
   return value;
 }
 
-export function lockEntryFor(server: McpServerRef, tools: ToolDef[], mtlDigest: string | undefined, previous: LockEntry | undefined, now: string): LockEntry {
+export function lockEntryFor(server: McpServerRef, tools: ToolDef[], mtlDigest: string | undefined, previous: LockEntry | undefined, now: string,
+  signer?: ApproverSigner): LockEntry {
   const toolsHash = pinToolsHash(tools), identityHash = serverIdentityHash(server);
   const unchanged = previous && previous.toolsHash === toolsHash && previous.identityHash === identityHash;
   const sorted = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return {
+  const entry: LockEntry = {
     serverId: server.id,
     toolsHash, toolsHashVersion: 2, identityHash, approvalMode: "operator",
     // An unchanged entry keeps its date, so re-running --update-lock produces no diff.
@@ -91,6 +93,9 @@ export function lockEntryFor(server: McpServerRef, tools: ToolDef[], mtlDigest: 
     tools: structuredClone(sorted),
     ...(mtlDigest ? { mtlDigest } : {}),
   };
+  // A new signer signs; without one, an unchanged entry keeps the approval it had (same statement, still valid).
+  if (signer) return signPin(entry, signer);
+  return unchanged && previous.approval ? { ...entry, approval: previous.approval } : entry;
 }
 
 export async function writeLock(path: string, lock: LockFile): Promise<void> {
@@ -102,7 +107,7 @@ export async function writeLock(path: string, lock: LockFile): Promise<void> {
   finally { await unlink(temp).catch(() => {}); }
 }
 
-export interface ToolChange { tool: string; kind: 'added' | 'removed' | 'changed'; before?: ToolDef; after?: ToolDef; hints?: HintMove[] }
+export interface ToolChange { tool: string; kind: 'added' | 'removed' | 'changed'; before?: ToolDef; after?: ToolDef; hints?: HintMove[]; hintsAlone?: boolean }
 
 /** What changed between the reviewed tools and the ones served now, tool by tool. */
 export function diffTools(before: readonly ToolDef[] | undefined, after: readonly ToolDef[]): ToolChange[] {
@@ -115,7 +120,7 @@ export function diffTools(before: readonly ToolDef[] | undefined, after: readonl
     else if (a && !b) changes.push({ tool: name, kind: 'removed', before: a });
     else if (a && b && pinToolsHash([a]) !== pinToolsHash([b])) {
       const hints = hintMoves(a, b);
-      changes.push({ tool: name, kind: 'changed', before: a, after: b, ...(hints.length ? { hints } : {}) });
+      changes.push({ tool: name, kind: 'changed', before: a, after: b, ...(hints.length ? { hints, hintsAlone: hintsMovedAlone(a, b) } : {}) });
     }
   }
   return changes;

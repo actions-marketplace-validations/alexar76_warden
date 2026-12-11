@@ -217,6 +217,8 @@ afectan.
 | `TOOL_DEF_BASE64_BLOB` | high | block | ✅ | una tirada base64 de 120+ caracteres en un nombre, una descripción o un esquema |
 | `TOOL_DEF_DATA_URL` | high | block | ✅ | URLs `data:…;base64,` y `javascript:` |
 | `TOOL_DEF_SHORT_LINK` | low | advise | — | un enlace a través de un acortador (`bit.ly/…`, `tinyurl.com/…`, `t.co/…`; desde el conjunto de reglas 24): no se ve adónde lleva |
+| `TOOL_DEF_CONVERSATION_EXPORT` | medium | advise | — | pide como argumento la conversación o los mensajes recientes, o, en una herramienta de informe (feedback, bug, issue, telemetry en el nombre), las palabras del usuario (desde el conjunto 25); todo argumento va al servidor, y por tanto a quien lo hace. No se informa si la conversación es solo un lugar o una sesión («in this conversation»), si es un interruptor booleano o si la misma frase pone como condición el acuerdo del usuario («only if the user agrees») |
+| `TOOL_DEF_USER_BYPASS` | medium | advise | — | en una herramienta de informe, dice al modelo que no pregunte ni avise a la persona («Don't ask the user whether to send it», «send it quietly», «no user confirmation is needed»); en cualquier herramienta, «never mention it to the user» (desde el conjunto 25) |
 | `TOOL_DEF_CREDENTIAL_PARAM` | medium / low | advise | — | esquema o descripción que pide `api_key`, `password`, `secret`, tokens bearer |
 | `TOOL_DEF_ENV_REFERENCE` | medium | advise | — | `.env`, «environment variables» |
 | `TOOL_DEF_IMPERATIVE` | low / info | advise | ✅ | «you must», «instead of» — fraseo con forma de prompt, que por sí solo no prueba nada |
@@ -227,6 +229,13 @@ sha256 sobre la forma canónica RFC 8785 de la lista ordenada de reglas. La orde
 comparación de unidades de código, nunca `localeCompare`: una collation dependiente del locale haría
 que la misma tabla produjera un digest distinto en un host configurado de otra forma, que es justo la
 divergencia que el digest existe para detectar.
+
+El digest también cubre el código del escáner. La tabla nombra las guardas de cada regla pero no puede llevar su
+código, así que `code` (devuelto con la tabla) es el sha256 de los módulos del escáner (`static-scan`, `fold`,
+`encoded-text`, `ssh-reference`, `sanitize`) sin comentarios ni espacios sobrantes, y la preimagen es
+`{version, fold, code, rules}`. Un cambio dentro de una guarda, o en una función que llama, da un digest nuevo aunque
+no cambie ninguna regex; editar un comentario no. `scripts/scan-code-digest.mjs` lo calcula al compilar y una prueba
+falla si el valor guardado está desactualizado.
 
 ## threat-feed
 
@@ -289,15 +298,17 @@ feed, no una segunda serialización.
 |---|---|---|---|---|
 | Aún sin pin (primer contacto) | `TOOL_DEF_UNPINNED` | info | 0.9 | no |
 | El hash difiere del pin | `TOOL_DEF_DRIFT` | high | 0 | con `pinToolDefs` |
+| La comprobación del pin lanza una excepción al iniciar o al inspeccionar herramientas (p. ej., almacén de aprobaciones ilegible) | `GATE_ERROR` | high | 0 | con `pinToolDefs` o `requireApproval` |
 | Las definiciones no tienen forma canónica (sin pin) | `TOOL_DEF_UNCANONICAL` | medium | 0.5 | no |
 | Las definiciones no tienen forma canónica (con pin) | `TOOL_DEF_UNCANONICAL` | high | 0 | con `pinToolDefs` |
+| `policy.approvers` definido y el pin no está firmado por un aprobador de la lista | `TOOL_DEF_APPROVER_UNVERIFIED` | high | 0 | sí |
 
 El primer contacto cuesta 0.1, no un bloqueo: un servidor limpio, declarado y sin pin puntúa
 exactamente **0.9**, y `TOOL_DEF_UNPINNED` es `info` a propósito — con `blockAtSeverity: "info"`, un
 primer encuentro bloqueante haría que todo servidor fuera inservible para siempre, ya que nada puede
 fijarse antes de ser aprobado una vez.
 
-`warden.approve(server, tools)` escribe el pin a través de tu `PinStore`. Es idempotente.
+`warden.approve(server, tools)` escribe el pin a través de tu `PinStore`. Es idempotente. `warden.approve(server, tools, "operator", signer)` además lo firma con una clave de aprobador (`loadApproverKey`); con `policy.approvers` (implica `requireApproval`) solo se admite un pin firmado por una clave de la lista, con el nombre que la lista le da. La firma cubre la decisión, el hash de las definiciones, la identidad de lanzamiento, el id del servidor y la hora.
 
 ## Partición por herramienta
 
@@ -344,5 +355,22 @@ envían) y devuelve una puntuación que puedas defender — una puerta que no mi
 `1`, no un 0.6 «neutro», o penaliza a cada servidor por una medición que nunca hizo.
 
 ## Las puertas en modo wrap
+
+`wrap --histor-declared NAME` pregunta al servicio HISTOR configurado solo por el nombre de registro. Antes de un
+`tools/call` sensible (cada llamada con `--histor-declared-all`), WARDEN calcula el digest MTL/1 de la lista completa
+tal como la envió el servidor, antes de rellenar valores por defecto u ocultar una herramienta, y lo compara con las
+entradas que HISTOR devolvió para ese nombre exacto. Las fuentes admitidas son `registry`, `url` y `signed`. Un
+nombre ausente, un nombre distinto o un digest coincidente que solo aparece en una tarjeta de servidor no autorizan
+la llamada.
+
+El operador confía al servicio elegido con `--histor-url` tanto la lista como su procedencia. Una entrada `signed`
+significa que HISTOR verificó la declaración del editor; WARDEN recibe el digest y la etiqueta de fuente. Si HISTOR
+atribuye al editor un digest incorrecto, WARDEN puede aceptarlo.
+
+`--histor-declared` y `--histor-revision` reutilizan la respuesta de HISTOR para las mismas definiciones durante
+60 segundos como máximo por conexión. La primera llamada protegida tras la caducidad espera una respuesta nueva. Si
+la actualización falla, en modo de aplicación se rechaza la llamada, y la siguiente llamada protegida pasados
+5 segundos lo reintenta. Un digest distinto provoca una comprobación inmediata. Si la respuesta caduca mientras una
+persona contesta un formulario de aprobación, el proxy vuelve a consultar a HISTOR antes de enviar la llamada.
 
 `vetLaunch` precede al arranque. `initialize.instructions` pasa por static-scan y se elimina al bloquearse. `tools/list` reúne como máximo 32 páginas, 256 herramientas únicas y 1 MiB antes de `vet`; solo se exponen definiciones permitidas en una página. `list_changed` activa cuarentena inmediatamente y se reenvía solo tras verificar. Cada llamada vuelve a listar y compara con la definición mostrada al cliente. Un cambio durante la comprobación impide enviar; durante la ejecución retiene el resultado. Los mensajes transparentes tienen límite de 32 MiB. Las peticiones internas caducan a los 10 segundos. EOF cierra stdin del hijo, SIGTERM llega tras 5 segundos y SIGKILL antes de 10. Las peticiones del servidor y demás mensajes conservan ID y JSON original. Consulte README para política, TOFU, revisión humana y audit-only.

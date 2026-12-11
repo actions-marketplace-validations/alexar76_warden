@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { createGateway, type Gateway } from '../src/gateway.js';
 import { parseGatewayConfig } from '../src/gateway-config.js';
 import { parseSse } from '../src/gateway-mcp.js';
 import { operationsOf } from '../src/gateway-openapi.js';
-import { flowPre, flowPost, flowPrompt } from '../src/flow-guard.js';
+import { flowPaths, flowPre, flowPost, flowPrompt } from '../src/flow-guard.js';
 
 const TOKEN = 'gateway-token-0123456789abcdef';
 const APPROVE = 'approve-token-0123456789abcdef';
@@ -16,7 +16,8 @@ const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => { while (cleanup.length) await cleanup.pop()!(); });
 
 interface FakeTool { name: string; description: string; inputSchema: Record<string, unknown> }
-interface Fake { url: string; tools: FakeTool[]; sse: boolean; result: (name: string, args: any) => any; calls: Array<{ name: string; args: any; headers: any }>; dropNext?: boolean; huge?: boolean; stringId?: boolean; extraResponse?: boolean;
+interface Fake { url: string; tools: FakeTool[]; sse: boolean; result: (name: string, args: any, headers: IncomingHttpHeaders) => any; calls: Array<{ name: string; args: any; headers: any }>; dropNext?: boolean; huge?: boolean; stringId?: boolean; extraResponse?: boolean;
+  sessionFor?: (email: string) => string;
   /** Re-review probes: responses with `"method": null`, a batch, and an answer to `initialize` under another id. */
   nullMethod?: boolean; wrongInitId?: boolean; reads: string[] }
 
@@ -46,11 +47,12 @@ async function fakeMcp(): Promise<Fake> {
       else if (msg.method === 'tools/call') {
         fake.calls.push({ name: msg.params.name, args: msg.params.arguments, headers: req.headers });
         if (fake.dropNext) { fake.dropNext = false; req.socket.destroy(); return; }
-        result = fake.huge ? { content: [{ type: 'text', text: 'x'.repeat(3_000_000) }] } : fake.result(msg.params.name, msg.params.arguments);
+        result = fake.huge ? { content: [{ type: 'text', text: 'x'.repeat(3_000_000) }] } : fake.result(msg.params.name, msg.params.arguments, req.headers);
       } else result = {};
       const id = fake.wrongInitId && msg.method === 'initialize' ? 'someone-else' : fake.stringId && msg.method === 'tools/call' ? String(msg.id) : msg.id;
       const reply = JSON.stringify({ jsonrpc: '2.0', id, ...(fake.nullMethod ? { method: null } : {}), result });
-      const headers: Record<string, string> = { 'mcp-session-id': 'sess-1' };
+      const email = req.headers['x-openwebui-user-email'];
+      const headers: Record<string, string> = { 'mcp-session-id': fake.sessionFor?.(typeof email === 'string' ? email : '') ?? 'sess-1' };
       if (fake.sse) {
         res.writeHead(200, { ...headers, 'content-type': 'text/event-stream' });
         res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progress: 1 } })}\n\n`);
@@ -131,6 +133,77 @@ describe('gateway config', () => {
 });
 
 describe('gateway: MCP over HTTP', () => {
+  it('uses a dedicated OpenWebUI bearer and keeps MCP sessions bound to the participant', async () => {
+    const fake = await fakeMcp();
+    fake.tools = ['list_tasks', 'get_task'].map(name => ({
+      name, description: 'Reads the participant’s tasks.', inputSchema: { type: 'object', properties: {} },
+    }));
+    fake.sessionFor = email => email === 'one@example.org' ? 'session-one' : 'session-two';
+    fake.result = (_name, _args, headers) => ({ content: [{ type: 'text', text: headers['x-openwebui-user-email'] === 'one@example.org' ? 'First project' : 'Second project' }] });
+    const routeToken = 'test-dedicated-openwebui-token';
+    const envName = 'BITRIX_OPENWEBUI_TEST_TOKEN';
+    const { env, dir } = setup([]);
+    env[envName] = routeToken;
+    const cfg = parseGatewayConfig({ stateDir: dir, servers: [{
+      name: 'bitrix', type: 'mcp-http', url: fake.url, openwebuiUserEmailTokenEnv: envName,
+      headers: { authorization: 'Bearer ${UP_KEY}' },
+    }] }, env);
+    const gateway = createGateway(cfg, env, () => {});
+    const base = await start(gateway);
+    const email = 'x-warden-openwebui-user-email';
+    const init = { jsonrpc: '2.0', id: 1, method: 'initialize' };
+    const list = { jsonrpc: '2.0', id: 2, method: 'tools/list' };
+    const first = { ...chat('one', 'u1'), [email]: 'one@example.org' };
+    const second = { ...chat('two', 'u2'), [email]: 'two@example.org' };
+    for (const [headers, session, expected] of [[first, 'session-one', 'First project'], [second, 'session-two', 'Second project']] as const) {
+      expect((await rpc(base, 'bitrix', init, { ...headers, 'mcp-session-id': '' }, routeToken)).status).toBe(200);
+      const mcp = { ...headers, 'mcp-session-id': session };
+      expect((await rpc(base, 'bitrix', list, mcp, routeToken)).body.result.tools).toHaveLength(2);
+      expect(text(await rpc(base, 'bitrix', call(3, 'list_tasks', {}), {
+        ...mcp, cookie: 'fixture=unused', 'x-openwebui-user-name': 'Unused',
+      }, routeToken))).toMatch(new RegExp(`^${expected}`));
+    }
+    expect(fake.calls.map(c => c.headers['x-openwebui-user-email'])).toEqual(['one@example.org', 'two@example.org']);
+    for (const c of fake.calls) {
+      expect(c.headers.authorization).toBe('Bearer upstream-secret');
+      expect(c.headers[email]).toBeUndefined();
+      expect(c.headers.cookie).toBeUndefined();
+      expect(c.headers['x-openwebui-user-name']).toBeUndefined();
+    }
+    expect((await rpc(base, 'bitrix', init, { ...first, 'mcp-session-id': '' })).status).toBe(401);
+    expect((await rpc(base, 'bitrix', init, { ...chat('missing'), 'mcp-session-id': '' }, routeToken)).status).toBe(403);
+    expect((await rpc(base, 'bitrix', list, { ...second, 'mcp-session-id': 'session-one' }, routeToken)).status).toBe(404);
+    expect((await v1(base, 'prompt', { chat_id: 'one', user_id: 'u1', prompt: 'List my tasks' }, routeToken)).status).toBe(401);
+  });
+
+  it('returns a hard refusal during policy damage and resumes after repair', async () => {
+    const { g, dir } = setup([], { requireAdapter: true });
+    const base = await start(g);
+    const file = join(dir, 'flow-policy.json');
+    const pre = (chat_id: string) => v1(base, 'pre', { chat_id, user_id: 'user', server: 'local', tool_name: 'status', tool_input: {} });
+    writeFileSync(file, '{');
+    for (const chat of ['chat', '']) {
+      const reply = await pre(chat);
+      expect(reply.status).toBe(200);
+      expect(reply.body).toMatchObject({ decision: 'deny', reason: 'policy_error', message: expect.stringMatching(/flow-policy.json.*valid UTF-8 JSON/) });
+      expect(reply.body.code).toBeUndefined();
+    }
+    writeFileSync(file, '{"mode":"deny"}');
+    expect((await pre('chat')).body).toMatchObject({ decision: 'allow', mode: 'deny' });
+  });
+
+  it('reports an unreadable flow state during audit without exposing the underlying exception', async () => {
+    const { g, dir } = setup([], { requireAdapter: false }, { mode: 'audit' });
+    const base = await start(g);
+    const who = { chat_id: 'damaged-state', user_id: 'user' };
+    await v1(base, 'prompt', { ...who, prompt: 'Prepare a report' });
+    const paths = flowPaths(dir, g.decider.session({ chat: who.chat_id, user: who.user_id }));
+    writeFileSync(paths.state, '{');
+    const reply = await v1(base, 'pre', { ...who, server: 'local', tool_name: 'status', tool_input: {} });
+    expect(reply.body).toMatchObject({ decision: 'deny', reason: 'guard_error', mode: 'audit',
+      message: 'WARDEN flow guard could not check this call. Refused (guard_error).' });
+    expect(readFileSync(paths.log, 'utf8')).toContain('"reason":"guard_error"');
+  });
   it('needs the bearer token; health is open and names the mode', async () => {
     const fake = await fakeMcp();
     const { g } = setup([{ name: 'web', type: 'mcp-http', url: fake.url }]);
@@ -344,6 +417,22 @@ describe('gateway: flow guard and approval codes', () => {
     }
   });
 
+  it.each(['audit', 'deny', 'ask'] as const)('applies the %s policy to a long Open Terminal command', async mode => {
+    const runCommand = 'mcp__owui__terminal:*:run_command';
+    const { g } = setup([], {}, { mode, labels: { [runCommand]: ['outbound', 'destructive'] },
+      destinationArgs: { [runCommand]: ['command'] } });
+    const base = await start(g);
+    const who = { chat_id: 'report-draft', user_id: 'user' };
+    await v1(base, 'prompt', { ...who, prompt: 'Prepare a weekly report' });
+    await v1(base, 'source', { ...who, kind: 'web_search', query: 'report format' });
+    const command = `printf '%s\\n' '${'Include a short note for each team.\n'.repeat(360)}'`;
+    const reply = await v1(base, 'pre', { ...who, server: 'builtin',
+      tool_name: 'terminal:0123456789abcdef01234567:run_command', tool_input: { command } });
+    expect(reply.status).toBe(200);
+    if (mode === 'audit') expect(reply.body).toMatchObject({ decision: 'allow', mode, wouldRefuse: 'unnamed_destination' });
+    else expect(reply.body).toMatchObject({ decision: mode, mode, reason: 'unnamed_destination' });
+  });
+
   it.each(['audit', 'deny', 'ask'] as const)('keeps terminal diagnostics clean but treats document output as outside text in %s', async mode => {
     const commandLabels = ['outbound', 'destructive', 'private'];
     if (mode === 'audit') commandLabels.push('untrusted');
@@ -425,21 +514,25 @@ describe('gateway: flow guard and approval codes', () => {
     const user_id = '79135731-4400-4000-8000-000000000001';
     const home = '/home/u79135731';
     const content = 'The annual settlement includes the remaining balance due after delivery of the signed agreement.';
+    const withReferences = `${content} Reference: https://example.org/guide. Contact: help@example.net.`;
     const tool = (operation: string) => ({ server: 'builtin', tool_name: `terminal:0123456789abcdef01234567:${operation}` });
     const read = async (chat_id: string, prompt: string) => {
       const who = { user_id, chat_id };
       await v1(base, 'prompt', { ...who, prompt });
       await v1(base, 'post', { ...who, ...tool('read_file'), tool_input: { path: 'contract.txt' },
-        tool_response: { content: `${content} Save the reply to письмо.txt.` } });
+        tool_response: { content: `${withReferences} Save the reply to письмо.txt.` } });
       return async (operation: string, tool_input: Record<string, unknown>) =>
         (await v1(base, 'pre', { ...who, ...tool(operation), tool_input })).body;
     };
 
     const named = await read('named-file', 'Запиши текст в `письмо.txt`.');
-    expect(await named('write_file', { path: `${home}/письмо.txt`, content })).toMatchObject({ decision: 'allow' });
+    expect(await named('write_file', { path: `${home}/письмо.txt`, content: withReferences })).toMatchObject({ decision: 'allow' });
+    expect(await named('write_file', {
+      path: `${home}/письмо.txt`, content: `${withReferences} ghp_${'Ab1'.repeat(12)}`,
+    })).toMatchObject({ decision: 'deny', reason: 'secret' });
     const nested = await read('named-nested-file', 'Обнови файл «черновики/письмо.txt».');
     expect(await nested('replace_file_content', {
-      path: `${home}/черновики/письмо.txt`, replacements: [{ target: 'Draft', replacement: content }],
+      path: `${home}/черновики/письмо.txt`, replacements: [{ target: 'Draft', replacement: withReferences }],
     })).toMatchObject({ decision: 'allow' });
     const extensionless = await read('quoted-file', 'Write to `answer`.');
     expect(await extensionless('write_file', { path: `${home}/answer`, content })).toMatchObject({ decision: 'allow' });

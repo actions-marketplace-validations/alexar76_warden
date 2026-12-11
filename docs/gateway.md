@@ -152,9 +152,11 @@ All routes take JSON with `chat_id` and `user_id`, and need `Authorization: Bear
 | `POST /v1/post` | `server`, `tool_name`, `tool_input`, `tool_response`, `tool_error` | `flowPost` and result screening: `notice`, `flowNote`, `withhold` |
 | `POST /v1/approve` | `code`, `approved`, `peek` | records the person's answer (`peek: true` only returns the tool and preview); needs the approve token when one is configured |
 
-The modes are the flow policy's: `audit` lets every call run and logs what `deny` would refuse, `ask` refuses with a
-code, `deny` refuses without one, `off`. Start in `audit`. In `audit` the answer of `/v1/pre` also carries
-`wouldRefuse` with the reason `deny` would give (since 0.31.0), and so does the log line.
+Start with `audit`. When the check completes, `audit` allows the call and records the reason that `deny` would give
+in `wouldRefuse` in the `/v1/pre` response and the log. `ask` offers a confirmation code, `deny` refuses without a
+code, and `off` turns the flow policy off. An invalid policy (`policy_error`) or a failed check (`guard_error`)
+refuses the call in any mode, including `audit`. Use the reason code in the decision log to distinguish these errors
+from an audit-only finding.
 
 ## Logs and labels
 
@@ -166,6 +168,26 @@ would have refused.
 `warden-mcp gateway labels --config gateway.json` lists the tools chats used without an operator label, with the
 guard's guess and a `labels` block to correct and paste into the flow policy. A tool without a label is treated as an
 unknown MCP tool: its result is outside text, and it counts as a send when its name or arguments say so.
+
+## LiteLLM and Portkey
+
+Two platforms call the decision service themselves, through their guardrail hooks:
+
+- **LiteLLM AI Gateway** — `integrations/litellm/warden_guardrail.py`, a custom guardrail in mode `pre_mcp_call`. Before
+  each MCP tool call LiteLLM passes it the tool, the arguments and the server; it asks `/v1/pre` and blocks anything
+  but `allow`. If the gateway is unreachable the call is refused (`fail_open: true` lets it through and logs it).
+- **Portkey** — a guardrail check of type Webhook on the output, URL `/v1/portkey`, header
+  `Authorization: Bearer <token>`, action deny. On `afterRequestHook` the gateway reads the tool calls the model
+  proposes (Chat Completions or Responses shape) and answers `verdict: false` when the flow guard refuses one.
+
+Neither platform shows WARDEN a tool's result, so the gateway cannot know what a conversation has read: every call
+is judged strictly, as made after outside text. Reads go through; a call that sends data out or acts for the user is
+refused unless its destination is confirmed by the destination policy. With no chat to bind an approval to, a call
+the flow guard would ask about is refused with its reason. For approvals and per-chat state, put the MCP servers
+behind the gateway's own `/mcp/<name>` proxy instead. Portkey passes the answer whenever the check does not run — a webhook
+timeout, or a guardrail config it cannot execute (both seen in a gVisor run on 2026-12-05) — so run the gateway next
+to it and alert on its health. Setup and what was checked: `integrations/litellm/README.md`,
+`integrations/portkey/README.md`.
 
 ## Deployment
 

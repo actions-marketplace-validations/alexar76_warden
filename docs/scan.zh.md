@@ -7,7 +7,7 @@
 `warden-mcp scan` 读取你已有的 MCP 配置，连接其中启动的每个服务器，并在模型看到工具定义之前对其进行审查。它与 [`wrap`](../README-zh.md) 和[库](integration.zh.md)使用同一条关卡链，只是对你的配置运行一次，而不是挡在单个服务器前面。
 
 ```bash
-npx -y @aimarket/warden@0.40.0 scan
+npx -y @aimarket/warden@0.43.1 scan
 ```
 
 ```text
@@ -77,6 +77,8 @@ git add .mcp.json warden.lock.json
 
 没有任何配置启动的 lock 条目会被列出，并在下次更新时删除。
 
+服务器的条目还带有 `mtlDigest`：其工具集的 [MTL/1](https://github.com/alexar76/awr) 摘要，也就是 [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) 的 contract 摘要，与 HISTOR 为该服务器记录的值相同。[CrawlCheck 的 lockfile](https://crawlcheck.io/spec/mcp-lockfile) 把同一个值存为 `tool_set_digest.contract.digest`（`jcs_v1.tools_sha256`）。因此，维护其中一个 lock 的团队可以直接拿它与另一个 lock 或 HISTOR 核对，无需任何转换。2026 年 12 月 2 日和 9 日在线上服务器上比对过：对两者都读到的每个服务器，两个 lock 中的摘要相同。
+
 ## GitHub Action
 
 ```yaml
@@ -90,9 +92,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: alexar76/warden@v0.31.0
+      - uses: alexar76/warden@v0.40.0
         with:
           upload-sarif: 'true'
+          histor: 'true'          # 就每个远程服务器询问 HISTOR：只发送端点和摘要，从不发送工具文本
 ```
 
 默认情况下，它读取项目文件，不启动 stdio 服务器（该程序由 pull request 决定），拒绝非公网地址，存在 `warden.lock.json` 时使用它，写入作业摘要，并在有服务器被阻止时失败。输入：`config`、`working-directory`、`lock`、`launch-stdio`、`public-only`、`fail-on`、`histor`、`classifier-url`、`classifier-model`、`classifier-blocks`、`sarif`、`upload-sarif`、`version`。输出：`blocked`、`servers`、`sarif`。在生产 workflow 中请按提交 SHA 固定该 Action。
@@ -151,15 +154,18 @@ warden-mcp scan --json | jq -r '.servers[].findings[] | select(.code == "TOOL_HI
 
 [HISTOR](https://histor.modelmarket.dev) 是一个公开日志，每天记录官方 MCP 注册表中所有远程服务器的工具定义。`--histor` 对每个远程服务器问它一个问题：你刚收到的工具集，是否就是 HISTOR 观察到的那一个？
 
-发送的内容：端点（只有协议、主机和路径，不含 query、用户名或密码），以及工具集的 [MTL/1](https://github.com/alexar76/awr) 摘要。不发送任何工具描述，也不发送您的请求头。User-Agent 为 `warden-scan/<版本>`，在 CI 中运行时后接 `(ci)`（`(ci; github-actions)`、`(ci; gitlab)`），以便 HISTOR 统计随每次构建重复的检查；它从不包含仓库或运行器的名称。私有主机或地址上的端点，以及看起来带有密钥的路径，根本不会发送；报告会说明原因。
+发送的内容：端点（只有协议、主机和路径，不含 query、用户名或密码），以及工具集的 [MTL/1](https://github.com/alexar76/awr) 摘要，按服务器发送的原样列表计算（WARDEN 为自身检查补上的默认值，例如缺失的 `inputSchema`，不计入其中）。不发送任何工具描述，也不发送您的请求头。User-Agent 为 `warden-scan/<版本>`，在 CI 中运行时后接 `(ci)`（`(ci; github-actions)`、`(ci; gitlab)`），以便 HISTOR 统计随每次构建重复的检查；它从不包含仓库或运行器的名称。私有主机或地址上的端点，以及看起来带有密钥的路径，根本不会发送；报告会说明原因。
 
 从公共 npm 或 PyPI 注册表启动的 stdio 服务器（`npx`、`bunx`、`npm exec`、`pnpm dlx`、`uvx`、`uv tool run`、`pipx run`）以其软件包命名——`npm:<名称>` 或 `pypi:<名称>`，不带版本——并附上同样的摘要。HISTOR 会在 gVisor 沙箱中（诱饵凭据、无对外路由；每个工具用金丝雀参数调用一次，不作用于任何真实对象）安装这类软件包的每个已发布版本，并记录其工具及其行为，因此这里的 `previously-observed` 表示你运行的是较旧的版本，`different` 表示 HISTOR 尚未覆盖到的版本、工具取决于你的机器上有而沙箱里没有的东西的软件包（把工作交给本地已安装程序的启动器、真实的密钥或设置），或者与已发布版本不一致的软件包。该发现会给出双方各自的工具数量。本地路径、git 或 tarball 地址、私有注册表（`--registry`、`--index-url`）以及直接用 `node`/`python` 启动的服务器，永远不会被发送。 对于软件包，HISTOR 还会以提示性发现告诉你：它的名称是否在模仿热门软件包（`HISTOR_PACKAGE_LOOKALIKE`：相差一个字符、在另一个 scope 下同名或仅分隔符不同，且热门软件包的下载量至少高 100 倍），以及所观察的版本是否带有发布令牌被盗的迹象：`HISTOR_PACKAGE_PROVENANCE_LOST`（上一个版本有经证明的 CI 构建，这个版本没有）、`HISTOR_PACKAGE_INSTALL_SCRIPTS`（新增安装脚本）、`HISTOR_PACKAGE_PUBLISHER_CHANGED`、`HISTOR_PACKAGE_NEW_DEPENDENCIES`。 以及软件包在沙箱中的行为：`HISTOR_PACKAGE_READS_SECRETS`（在安装、启动或工具被调用时打开了诱饵凭据——SSH 密钥、云或注册表令牌、钱包），`HISTOR_PACKAGE_PERSISTENCE`（写入了会在会话之后留存的位置，例如 `.bashrc` 或 `authorized_keys`），`HISTOR_PACKAGE_STARTUP_NETWORK`（在调用任何工具之前就访问了网络），`HISTOR_PACKAGE_STARTS_PROGRAMS`，`HISTOR_PACKAGE_INSTALL_BEHAVIOUR`（其安装脚本做了什么）。从工作目录加载 `.env`、在工具调用期间访问其自身 API，都不算发现。软件包为何没有启动——依据它打印的内容：`HISTOR_PACKAGE_SDK_INCOMPATIBLE`（medium——为 MCP SDK 1.x 编写，因此用 `mcp` 2.x 全新安装会在导入时失败；如果 HISTOR 也用 `mcp<2` 运行过它，则给出当时列出的工具数量）、`HISTOR_PACKAGE_NEEDS_CONFIG`（info——它要求的密钥或设置，或其工具是在占位值下读取的）以及 `HISTOR_PACKAGE_KEY_SENT_TO`（low——它把 HISTOR 设置的占位密钥发送到了哪里；请确认那是该服务自己的 API）。所有沙箱发现都来自相同的条件：gVisor 下的 Linux、无互联网、诱饵机密（[测试条件](https://histor.modelmarket.dev/#conditions)）。 使用 `--histor` 时，报告还会给出一个 HISTOR 订阅源链接，包含 HISTOR 已知的被扫描服务器的变更（`--json` 中的 `historWatch`）：可在任意订阅阅读器中订阅。
+
+`--histor-contribute`（隐含 `--histor`，默认关闭）还会请 HISTOR 记下你收到的内容：它把（服务器、工具集摘要、日期）计入公开的按日计数，除此之外什么都不存——没有地址、没有账户、没有工具文本。爬虫只能看到服务器的一个视图；只有许多客户端的摘要放在一起，才能看出一个服务器向不同客户端提供不同的定义。没有摘要时绝不发送该选项；报告会逐个服务器说明 HISTOR 是否计入（`contributed`；不在注册表中的服务器不计入）。
 
 | 回答 | 含义 |
 |---|---|
 | `same` | 你收到的就是 HISTOR 当前观察到的工具集 |
 | `different` | HISTOR 从未见过这个工具集：它在最近一次每日抓取之后发生了变化，或者服务器给你的内容与给公开爬虫的不同。对于软件包，还可能是：它的工具取决于你的机器上有什么（见上文）。以仅作建议的发现 `HISTOR_UNSEEN_TOOLSET` 报告 |
 | `previously-observed` | HISTOR 以前见过、但不是当前的工具集。仅作建议的发现 `HISTOR_OLDER_TOOLSET` |
+| `same-other-revision` | 服务器在 MCP 2026-07-28 中列出的定义与 `initialize` 之后不同；您的工具集是 HISTOR 在握手后读取到的那一份。无发现 |
 | `not-listed`、`not-observed` | HISTOR 不认识这个端点，或尚未成功读取过它 |
 
 如果你拿到的工具集是服务器发布者在其注册表条目中声明的工具集（[发布者如何声明工具集](https://github.com/alexar76/histor/blob/main/docs/api.zh.md)），例如启动器在其程序已安装的机器上给出的工具，发现会是 `HISTOR_DECLARED_TOOLSET` 而不是 `HISTOR_UNSEEN_TOOLSET`：low，当 HISTOR 没有自己的工具集时为 info，并附上发布者原话写的条件。这是发布者的说法，不是观测，其他所有检查仍会读取这些工具。

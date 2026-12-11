@@ -19,6 +19,7 @@ import { OpenApiProxy, operationsOf } from './gateway-openapi.js';
 import { packageVersion } from './mcp-rpc.js';
 import { displaySafe } from './index.js';
 import { MaskRefusal, USER_ORIGIN } from './mask.js';
+import { portkeyVerdict } from './gateway-portkey.js';
 
 export { operationsOf };
 
@@ -55,6 +56,7 @@ export function createGateway(config: GatewayConfig, env: NodeJS.ProcessEnv = pr
   const decider = new Decider(config, env);
   const mcp = new Map(config.servers.filter(s => s.type === 'mcp-http').map(s => [s.name, new McpProxy(s, config, decider, logLine)]));
   const openapi = new Map(config.servers.filter(s => s.type === 'openapi').map(s => [s.name, new OpenApiProxy(s, config, decider, logLine)]));
+  const mcpTokens = new Map(config.servers.filter(s => s.openwebuiUserEmailToken).map(s => [s.name, s.openwebuiUserEmailToken!]));
   const version = packageVersion();
 
   const who = (req: IncomingMessage): Who => {
@@ -76,9 +78,13 @@ export function createGateway(config: GatewayConfig, env: NodeJS.ProcessEnv = pr
       // Liveness for anyone; servers and mode only for a caller with the token.
       return send(res, 200, same(token, config.token) ? { ok: true, version, mode: decider.mode(), servers: config.servers.map(s => ({ name: s.name, type: s.type })) } : { ok: true, version });
     }
+    const m = /^\/(mcp|openapi)\/([A-Za-z0-9_-]{1,64})(\/.*)?$/.exec(path);
+    const kind = m?.[1], name = m?.[2] ?? '', rest = m?.[3];
+    const mp = kind === 'mcp' && (!rest || rest === '/') ? mcp.get(name) : undefined;
     const approveRoute = path === '/v1/approve';
-    const accepted = approveRoute && config.approveToken ? same(token, config.approveToken) : same(token, config.token);
-    if (!accepted) return send(res, 401, { error: 'WARDEN gateway: missing or wrong bearer token' });
+    const requiredToken = approveRoute && config.approveToken ? config.approveToken
+      : (mp ? mcpTokens.get(name) : undefined) ?? config.token;
+    if (!same(token, requiredToken)) return send(res, 401, { error: 'WARDEN gateway: missing or wrong bearer token' });
     const body = await readBody(req, config.maxBodyBytes);
     if (path.startsWith('/v1/')) {
       if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
@@ -131,13 +137,13 @@ export function createGateway(config: GatewayConfig, env: NodeJS.ProcessEnv = pr
           return send(res, 200, { text: decider.reveal(w, b.text) });
         }
         case '/v1/approve': return send(res, 200, decider.approve(w, b.code, b.approved, b.peek === true));
+        // Portkey's webhook guardrail (gateway-portkey.ts): the model's proposed tool calls, judged strictly.
+        case '/v1/portkey': return send(res, 200, portkeyVerdict(decider, b));
       }
       return send(res, 404, { error: 'unknown route' });
     }
-    const m = /^\/(mcp|openapi)\/([A-Za-z0-9_-]{1,64})(\/.*)?$/.exec(path);
-    const kind = m?.[1], name = m?.[2] ?? '', rest = m?.[3];
-    const mp = kind === 'mcp' ? mcp.get(name) : undefined, op = kind === 'openapi' ? openapi.get(name) : undefined;
-    if (mp && (!rest || rest === '/')) return mp.handle(req, res, body, who(req));
+    const op = kind === 'openapi' ? openapi.get(name) : undefined;
+    if (mp) return mp.handle(req, res, body, who(req));
     if (op) return op.handle(req, res, rest ?? '/', url.search.slice(1), body, who(req));
     return send(res, 404, { error: 'unknown route' });
   };
@@ -188,8 +194,9 @@ export async function runGatewayCli(argv: string[]): Promise<number> {
     return 0;
   }
   const g = createGateway(config);
+  const mode = g.decider.mode();
   await new Promise<void>((resolve, reject) => { g.server.once('error', reject); g.server.listen(config.port, config.host, () => resolve()); });
-  stderr.write(`warden-gateway: listening on http://${config.host}:${config.port} (mode ${g.decider.mode()}, ${config.servers.length} servers, state ${config.stateDir})\n`);
+  stderr.write(`warden-gateway: listening on http://${config.host}:${config.port} (mode ${mode}, ${config.servers.length} servers, state ${config.stateDir})\n`);
   await new Promise<void>(resolve => {
     const stop = () => { void g.close().then(resolve); };
     process.once('SIGINT', stop); process.once('SIGTERM', stop);

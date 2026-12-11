@@ -5,7 +5,7 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { isIP } from 'node:net';
 import type { McpServerRef, ToolDef } from './types.js';
 import { WrapFrames, readFrames } from './wrap-wire.js';
-import { listAllTools, SCAN_LIST_LIMITS, type ToolPage } from './tool-list.js';
+import { readToolList, SCAN_LIST_LIMITS, type ToolPage } from './tool-list.js';
 import { isNonPublicAddress } from './public-address.js';
 export { isNonPublicAddress } from './public-address.js';
 
@@ -21,7 +21,11 @@ export const PROTOCOL_VERSION = '2025-06-18';
 export const RESPONSE_BYTES = SCAN_LIST_LIMITS.maxBytes;
 
 export interface FetchedServer {
+  /** The tools with defaults filled in (a missing description or inputSchema), the shape every gate reads. */
   tools: ToolDef[];
+  /** The same entries as the server sent them, nothing filled in. Digests of the set (MTL/1, mcp-tool-set-digest/1)
+   *  are computed from these: a filled-in default is not what the server served, and changes the digest. */
+  observed?: readonly Record<string, unknown>[];
   serverInfo?: { name?: string; version?: string };
   protocolVersion?: string;
   instructions?: string;
@@ -116,8 +120,8 @@ export async function fetchStdio(ref: McpServerRef, opts: ClientOptions): Promis
   const work = (async () => {
     const init = readInit((await result('initialize', initParams(opts.clientVersion))).result);
     send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    const tools = await listAllTools(cursor => result('tools/list', cursor === undefined ? {} : { cursor }) as Promise<ToolPage>, SCAN_LIST_LIMITS);
-    return { ...init, tools };
+    const { tools, observed } = await readToolList(cursor => result('tools/list', cursor === undefined ? {} : { cursor }) as Promise<ToolPage>, SCAN_LIST_LIMITS);
+    return { ...init, tools, observed };
   })();
   try { return await withTimeout(work, opts.timeoutMs, () => new McpClientError('timeout', `no answer within ${opts.timeoutMs} ms${stderrTail ? `: ${lastLine(stderrTail)}` : ''}`)); }
   finally { stopChild(child); }
@@ -278,8 +282,8 @@ export async function fetchStreamableHttp(ref: McpServerRef, opts: ClientOptions
     const init = readInit((await call('initialize', initParams(opts.clientVersion))).result);
     negotiated = init.protocolVersion;
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, false).catch(() => {});
-    const tools = await listAllTools(cursor => call('tools/list', cursor === undefined ? {} : { cursor }), SCAN_LIST_LIMITS);
-    return { ...init, tools };
+    const { tools, observed } = await readToolList(cursor => call('tools/list', cursor === undefined ? {} : { cursor }), SCAN_LIST_LIMITS);
+    return { ...init, tools, observed };
   })();
   try { return await withTimeout(work, opts.timeoutMs, () => new McpClientError('timeout', `no answer within ${opts.timeoutMs} ms`)); }
   finally {
@@ -341,8 +345,8 @@ export async function fetchLegacySse(ref: McpServerRef, opts: ClientOptions): Pr
     };
     const init = readInit((await call('initialize', initParams(opts.clientVersion))).result);
     await open(postUrl, 'POST', { ...(opts.headers ?? {}), 'content-type': 'application/json' }, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), opts, controller.signal).then(r => r.res.resume(), () => {});
-    const tools = await listAllTools(cursor => call('tools/list', cursor === undefined ? {} : { cursor }), SCAN_LIST_LIMITS);
-    return { ...init, tools };
+    const { tools, observed } = await readToolList(cursor => call('tools/list', cursor === undefined ? {} : { cursor }), SCAN_LIST_LIMITS);
+    return { ...init, tools, observed };
   })();
   try { return await withTimeout(work, opts.timeoutMs, () => new McpClientError('timeout', `no answer within ${opts.timeoutMs} ms`)); }
   finally { controller.abort(); }

@@ -153,6 +153,8 @@ OpenWebUI не меняется. Если в этом выпуске функц�
 назвать путь относительно неё с учётом регистра, например `черновики/письмо.txt`. Укажите весь относительный путь
 для файла во вложенной папке. Если имя состоит из одного слова без расширения, возьмите его в кавычки.
 Файл и его содержимое по-прежнему проходят проверку политики.
+При записи или правке явно названного таким образом файла ссылки и e-mail в тексте считаются содержимым, если
+политика указывает `path` как назначение и помечает инструмент как локальную запись (`destructive`).
 
 ## Установка одной командой
 
@@ -163,7 +165,7 @@ Settings → External Tools). **С WARDEN 0.31.0**; на более старой
 `--local` ниже).
 
 ```bash
-npx -y @aimarket/warden@0.40.0 openwebui setup --url http://localhost:3000 --email admin@example.com
+npx -y @aimarket/warden@0.43.1 openwebui setup --url http://localhost:3000 --email admin@example.com
 ```
 
 Пароль команда спросит (или возьмёт из `OPENWEBUI_PASSWORD`); вместо него подойдёт API-ключ или JWT администратора в
@@ -172,6 +174,20 @@ npx -y @aimarket/warden@0.40.0 openwebui setup --url http://localhost:3000 --ema
 Для обновления запустите `setup` из новой версии с тем же `--dir`. Пакет шлюза по умолчанию обновится до версии
 `setup`. Команда `check` сообщает о расхождении. Явно заданный альтернативный `--package` сохраняется. Чтобы вернуть
 выбор по умолчанию, укажите в `--package` ту же точную версию пакета, из которой запускаете `setup`.
+
+### MCP-серверы, которым нужен e-mail участника
+
+Для сервера, который ограничивает результаты текущим пользователем, укажите `--forward-user-email NAME` с именем
+MCP-сервера из плана установки. OpenWebUI берёт ID и e-mail из учётной записи, в том числе при проверке подключения
+администратором. WARDEN создаёт отдельный bearer-токен для подключения и передаёт серверу только e-mail в
+`X-OpenWebUI-User-Email`. Храните токен в серверном подключении OpenWebUI и в закрытом `.env` шлюза. Шлюз обращается
+к вышестоящему серверу с его собственным ключом и привязывает MCP-сессию к пользователю. `setup` переключает
+подключение после успешной проверки списка инструментов через шлюз.
+
+Укажите `--upstream-network NAME` для каждой дополнительной существующей Docker-сети, в которой шлюзу нужен
+доступ к серверу инструментов. Например, `--network openwebui_default --upstream-network litellm_default
+--forward-user-email bitrix` подключает шлюз к сети OpenWebUI и даёт ему доступ к LiteLLM в другой сети.
+Сети сохраняются в Compose и используются при повторном `setup`.
 
 ```mermaid
 flowchart TD
@@ -228,14 +244,15 @@ OpenWebUI is behind WARDEN.
 
 Дальше:
 
-- `npx -y @aimarket/warden@0.40.0 openwebui check` — та же проверка в любой момент (код выхода 0, когда ничего не открыто);
-- метки: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.40.0 warden-mcp gateway
+- `npx -y @aimarket/warden@0.43.1 openwebui check` проверяет Filter, включая `guard_builtin_tools`. После обновления
+  OpenWebUI вызовите инструмент терминала из чата и сверьте журнал шлюза, чтобы подтвердить работу обёртки;
+- метки: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.43.1 warden-mcp gateway
   labels --config /etc/warden/gateway.json` печатает инструменты, которые чаты вызывали без метки; добавьте их в
   `warden-openwebui/state/flow-policy.json` (`outbound`, `destructive`, `private`, `untrusted`) — файл читается при
   каждом вызове;
 - после пилота — `"mode": "deny"` в том же файле;
-- `npx -y @aimarket/warden@0.40.0 openwebui undo` возвращает исходные подключения, выключает Filter и останавливает шлюз;
-  файлы остаются.
+- `npx -y @aimarket/warden@0.43.1 openwebui undo` возвращает исходные подключения, выключает Filter и останавливает шлюз.
+  Файлы остаются. Перезапустите OpenWebUI, чтобы выгрузить из памяти обёртки встроенных инструментов и терминала.
 
 Что остаётся за вами:
 
@@ -280,7 +297,7 @@ networks: { tools: {}, front: {} }
 services:
   warden-gateway:
     image: node:22-bookworm-slim
-    command: ["npx", "-y", "@aimarket/warden@0.40.0", "gateway", "--config", "/etc/warden/gateway.json"]
+    command: ["npx", "-y", "@aimarket/warden@0.43.1", "gateway", "--config", "/etc/warden/gateway.json"]
     environment:
       WARDEN_GATEWAY_TOKEN: ${WARDEN_GATEWAY_TOKEN}
       WARDEN_APPROVE_TOKEN: ${WARDEN_APPROVE_TOKEN}

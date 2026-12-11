@@ -13,6 +13,7 @@ import type { McpServerRef, WardenLogger, WardenPolicy } from './types.js';
 import { parseJsonStrict } from './jcs.js';
 import { screenObservation } from './flow-guard.js';
 import { loadMaskConfig, type MaskConfig, type MaskOverrides } from './mask.js';
+import { loadApproverKey, readApprovers, signPin, verifyPinApproval, type ApproverSigner } from './approver.js';
 
 export interface WrapOptions {
   mode: 'wrap' | 'pins'; action?: string; id?: string; command?: string; args: string[];
@@ -39,17 +40,30 @@ export interface WrapOptions {
   historRevision?: string;
   /** When set with `--histor-revision`, gate every tools/call, not only sensitive ones. */
   historRevisionAll?: boolean;
+  /**
+   * Declared-set gate: registry name. Before a privileged `tools/call` (sensitiveToolPatterns, or any call when
+   * `--histor-declared-all`), compare the served digest locally with the publisher declarations that
+   * the configured HISTOR service attributes to this name (declared-set.ts).
+   */
+  historDeclared?: string;
+  /** When set with `--histor-declared`, gate every tools/call, not only sensitive ones. */
+  historDeclaredAll?: boolean;
   historUrl?: string;
   /** Credentials (on by default) and personal data (off by default) replaced by placeholders before the model reads a
    *  result, and put back in calls to the allowed servers (mask.ts). `--mask FILE`, `--mask-credentials`,
    *  `--mask-personal`, or the WARDEN_MASK* environment. */
   mask?: MaskConfig;
+  /** `pins approve --approver-key FILE --as NAME`: sign the approval (approver.ts). */
+  signer?: ApproverSigner;
+  /** `--call-record FILE`: for every call let through, append which definition it relied on: names and per-tool
+   *  digests only, never arguments or tool text (call-record.ts). Off unless asked. */
+  callRecord?: string;
 }
 export const ASK_POLICIES = ['elicit', 'refuse'] as const;
 export type AskPolicy = typeof ASK_POLICIES[number];
 export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
   const mode = argv.shift();
-  if (mode !== 'wrap' && mode !== 'pins') throw new Error('Usage: warden-mcp wrap [--flow NAME] [flags] -- command [args] | pins status|approve|revoke --id ID');
+  if (mode !== 'wrap' && mode !== 'pins') throw new Error('Usage: warden-mcp wrap [--flow NAME] [--approvers FILE] [flags] -- command [args] | pins status|approve|revoke --id ID [--approver-key FILE --as NAME]');
   const opts: WrapOptions = { mode, args: [], stateDir: defaultStateDir(), policy: asPolicy(undefined), auditOnly: false, results: 'warn', ask: 'elicit' };
   if (mode === 'pins') {
     opts.action = argv.shift();
@@ -57,6 +71,7 @@ export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
   }
   const seen = new Set<string>();
   const mask: MaskOverrides = {};
+  let approversFile: string | undefined, approverKey: string | undefined, approverName: string | undefined;
   while (argv.length) {
     const flag = argv.shift()!;
     if (flag === '--' && mode === 'wrap') { opts.command = argv.shift(); opts.args = argv; break; }
@@ -65,10 +80,11 @@ export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
     if (flag === '--audit-only' && mode === 'wrap') { opts.auditOnly = true; continue; }
     if (flag === '--screen-atomic' && mode === 'wrap') { opts.screenAtomic = true; continue; }
     if (flag === '--histor-revision-all' && mode === 'wrap') { opts.historRevisionAll = true; continue; }
+    if (flag === '--histor-declared-all' && mode === 'wrap') { opts.historDeclaredAll = true; continue; }
     if (flag === '--require-approval' && mode === 'wrap') { continue; }
     const allowed = mode === 'wrap'
-      ? ['--id', '--state-dir', '--policy', '--feed', '--feed-key', '--verdict-log', '--results', '--flow', '--ask', '--screen-read', '--screen-read-input', '--histor-revision', '--histor-url', '--mask', '--mask-credentials', '--mask-personal']
-      : ['--id', '--state-dir', '--feed', '--feed-key'];
+      ? ['--id', '--state-dir', '--policy', '--feed', '--feed-key', '--verdict-log', '--call-record', '--results', '--flow', '--ask', '--screen-read', '--screen-read-input', '--histor-revision', '--histor-declared', '--histor-url', '--mask', '--mask-credentials', '--mask-personal', '--approvers']
+      : ['--id', '--state-dir', '--feed', '--feed-key', '--approver-key', '--as'];
     if (!allowed.includes(flag)) throw new Error(`Unknown flag ${flag}`);
     const value = argv.shift();
     if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
@@ -79,7 +95,11 @@ export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
       case '--state-dir': opts.stateDir = value; break;
       case '--feed': opts.feed = value; break;
       case '--feed-key': opts.feedKey = value; break;
+      case '--approvers': approversFile = value; break;
+      case '--approver-key': approverKey = value; break;
+      case '--as': approverName = value; break;
       case '--verdict-log': opts.verdictLog = value; break;
+      case '--call-record': opts.callRecord = value; break;
       case '--flow':
         // The name joins `mcp__NAME__tool`: a slug with no double underscore, so the tool part stays unambiguous.
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(value) || value.includes('__')) throw new Error('--flow must be a server name (letters, digits, ., _ or -, no "__")');
@@ -104,6 +124,11 @@ export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
           throw new Error('--histor-revision must be a registry name (e.g. io.github.alexar76/warden)');
         }
         opts.historRevision = value; break;
+      case '--histor-declared':
+        if (!/^[a-z0-9][a-z0-9._-]{0,63}\/[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(value)) {
+          throw new Error('--histor-declared must be a registry name (e.g. io.github.example/units)');
+        }
+        opts.historDeclared = value; break;
       case '--mask': mask.file = value; break;
       case '--mask-credentials':
         if (value !== 'on' && value !== 'off') throw new Error('--mask-credentials must be on or off');
@@ -132,7 +157,13 @@ export async function parseWrapArgs(argv: string[]): Promise<WrapOptions> {
   if (opts.screenRead && (!opts.flow || !screenObservation(`mcp__${opts.flow}__${opts.screenRead}`, opts.screenReadInput ?? {}))) throw new Error('--screen-read requires --flow and a supported observation schema (empty input, or a generic controller with only a read action)');
   if (opts.screenAtomic && (!opts.screenRead || opts.auditOnly)) throw new Error('--screen-atomic requires --flow and --screen-read in enforcing mode');
   if (opts.historRevisionAll && !opts.historRevision) throw new Error('--histor-revision-all requires --histor-revision');
+  if (opts.historDeclaredAll && !opts.historDeclared) throw new Error('--histor-declared-all requires --histor-declared');
   if (seen.has('--require-approval')) opts.policy.requireApproval = true;
+  // After --policy: the approvers list comes only from its own file, and it implies strict approval.
+  if (approversFile) opts.policy = { ...opts.policy, approvers: await readApprovers(approversFile), requireApproval: true };
+  if (!!approverKey !== !!approverName) throw new Error('--approver-key and --as go together');
+  if (approverKey && opts.action !== 'approve') throw new Error('--approver-key signs an approval; it needs pins approve');
+  if (approverKey) opts.signer = await loadApproverKey(approverKey, approverName!);
   if (mode === 'pins' && !opts.id) throw new Error('pins requires --id');
   if (opts.feed) {
     const url = new URL(opts.feed);
@@ -186,14 +217,22 @@ export async function runPins(opts: WrapOptions): Promise<void> {
       if (!tools) throw new Error('No reviewed tool snapshot available');
       const policy = asPolicy(current!.policy);
       // Re-approval removes only pin drift; the other gates still have to pass.
-      const warden = Warden.create({ policy: { ...policy, requireApproval: false }, threatFeed: feed, store: { getPin: async () => undefined, putPin: async () => {} } });
+      const warden = Warden.create({ policy: { ...policy, requireApproval: false, approvers: undefined }, threatFeed: feed, store: { getPin: async () => undefined, putPin: async () => {} } });
       const verdict = await warden.vet(current!.server, tools);
       if (!verdict.allow) throw new Error(`Approval blocked: ${verdict.findings.map(f => f.code).join(', ')}`);
-      await store.replace(id, pinRevision(previous), { serverId: id, tools, toolsHash: pinToolsHash(tools), toolsHashVersion: 2,
-        identityHash: serverIdentityHash(current!.server), toolNames: tools.map(t => t.name).sort(), approvedAt: new Date().toISOString(), approvalMode: 'operator',
-        ...(current!.serverInfo ? { serverInfo: current!.serverInfo } : {}) });
+      const unsigned = { serverId: id, tools, toolsHash: pinToolsHash(tools), toolsHashVersion: 2,
+        identityHash: serverIdentityHash(current!.server), toolNames: tools.map(t => t.name).sort(), approvedAt: new Date().toISOString(), approvalMode: 'operator' as const,
+        ...(current!.serverInfo ? { serverInfo: current!.serverInfo } : {}) };
+      const pin = opts.signer ? signPin(unsigned, opts.signer) : unsigned;
+      // A wrap run with --approvers would refuse this approval: say so now instead of at the next connection.
+      const approvers = current!.policy?.approvers;
+      if (approvers?.length) {
+        const check = verifyPinApproval(pin, approvers);
+        if (!check.ok) throw new Error(`This server is wrapped with --approvers and would not accept this approval (${check.detail}); approve with --approver-key FILE --as NAME of a listed approver`);
+      }
+      await store.replace(id, pinRevision(previous), pin);
       await writeState(path, { ...current, revoked: false });
     }
   });
-  process.stdout.write(`${opts.action}: ${displaySafe(id)}\n`);
+  process.stdout.write(`${opts.action}: ${displaySafe(id)}${opts.action === 'approve' && opts.signer ? ` (signed by ${displaySafe(opts.signer.name)})` : ''}\n`);
 }

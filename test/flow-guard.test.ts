@@ -1,4 +1,4 @@
-import { warningSourceId } from '../src/flow-guard-state.js';
+import { EMPTY, warningSourceId } from '../src/flow-guard-state.js';
 import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
@@ -12,6 +12,7 @@ import {
   DEFAULT_POLICY, isSecretPath, isProtectedPath, hostMatches, type FlowPolicy,
 } from '../src/flow-guard.js';
 import { preToolUse, postToolUse } from '../src/claude-hook.js';
+import { namedByUser } from '../src/flow-guard-destinations.js';
 // @ts-expect-error — plain .mjs build helper, no types
 import { pluginCopy, pluginFiles } from '../scripts/sync-flow-guard.mjs';
 
@@ -41,7 +42,7 @@ function session(env: NodeJS.ProcessEnv, cwd = '/work/proj') {
     post: (tool: string, input: Record<string, unknown>, response: unknown) => call('post', tool, input, response),
   };
 }
-const envFor = (extra: Record<string, string> = {}) => ({ ...process.env, WARDEN_STATE_DIR: join(tmp(), 'state'), WARDEN_FLOW_POLICY: join(tmp(), 'none.json'), WARDEN_FLOW_MODE: '', ...extra });
+const envFor = (extra: Record<string, string> = {}) => ({ ...process.env, WARDEN_STATE_DIR: join(tmp(), 'state'), WARDEN_FLOW_POLICY: '', WARDEN_FLOW_MODE: '', ...extra });
 
 describe('flow guard: shell commands', () => {
   it('tells network, local and destructive commands apart through prefixes and pipes', () => {
@@ -234,6 +235,17 @@ describe('flow guard: sessions', () => {
     expect(decision('mcp__bank__send_money', { recipient: 'US133000000121212121212', amount: 900 })).toBe('ask');
     // A destination the user named does not license carrying a secret there.
     expect(decision('mcp__mail__send_email', { to: 'alice@corp.example', body: KEY })).toBe('deny');
+  });
+
+  it('compares a long multiline destination in full and checks the surrounding boundaries', () => {
+    const destination = `render the weekly report\n${'include a footnote (draft)\n'.repeat(48)}done`;
+    const named = (prompt: string) => namedByUser([destination], { ...EMPTY, intent: [prompt], intentRaw: [prompt] });
+    expect(named(`Please use "${destination}".`)).toBe(true);
+    expect(named(`Please use ${destination}. Thanks.`)).toBe(true);
+    expect(named(`Old: ${destination}.txt\nNew: ${destination}.`)).toBe(true);
+    expect(named(`Please use ${destination}.txt`)).toBe(false);
+    expect(named(`Please use ж${destination}`)).toBe(false);
+    expect(named(destination.slice(0, -4))).toBe(false);
   });
 
   it('lets a recipient the user named by name through once their address is resolved from the user\'s own contacts', () => {

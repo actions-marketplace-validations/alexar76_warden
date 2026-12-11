@@ -43,7 +43,7 @@ const issuer = [
 function run(tainted) {
   const dir = mkdtempSync(join(tmpdir(), 'warden-terminal-egress-'));
   try {
-    const env = { ...process.env, WARDEN_STATE_DIR: dir, WARDEN_FLOW_POLICY: join(dir, 'none.json'), WARDEN_FLOW_MODE: '' };
+    const env = { ...process.env, WARDEN_STATE_DIR: dir, WARDEN_FLOW_POLICY: '', WARDEN_FLOW_MODE: '' };
     const hook = (event, body) => {
       const out = runFlowHook(event, JSON.stringify({ session_id: 'terminal', cwd: '/w', ...body }), env);
       return out ? JSON.parse(out).hookSpecificOutput?.permissionDecision ?? 'pass' : 'pass';

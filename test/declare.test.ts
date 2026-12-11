@@ -90,6 +90,15 @@ describe('declare: running it', () => {
     expect(JSON.parse(h.out.join('\n'))).toEqual({ digest: DIGEST, count: 2, when: 'runner 1.4, macOS' });
   });
 
+  it('declares the set as the server sent it, the digest HISTOR computes, not one with a filled-in inputSchema', async () => {
+    const observed = [{ name: 'notes', description: 'Read notes.' }];
+    const filled = [{ ...observed[0]!, inputSchema: { type: 'object', properties: {} } }];
+    const h = harness({}, { fetch: async () => ({ tools: filled, observed }) });
+    expect(await runDeclare(ref, h.deps)).toBe(0);
+    // mcp-tool-set-digest/1 reference implementation for the list as sent:
+    expect(JSON.parse(h.out.join('\n'))).toMatchObject({ digest: 'sha256-soa5E2LxhsMqq6J6qrAqjxg+BrhF+uSP8lsxfJ7frM8=', count: 1 });
+  });
+
   it('writes and merges a declaration file, and never overwrites one HISTOR could not read', async () => {
     const h = harness({ 'sets.json': JSON.stringify({ mtl: '1', sets: [{ digest: D('A'), when: 'runner 1.3, macOS' }] }) });
     expect(await runDeclare({ ...ref, out: 'sets.json' }, h.deps)).toBe(0);

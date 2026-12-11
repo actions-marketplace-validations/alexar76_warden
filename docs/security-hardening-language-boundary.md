@@ -87,6 +87,53 @@ does not enforce. A host calling the library's `approve()` is a trusted authorit
 it must not expose that operation to an untrusted model. MCP pin mutation tools
 remain disabled unless the operator explicitly enables them.
 
+## Who approved: signed approvals
+
+`approvalMode: "operator"` says an approval was explicit, not who gave it: it is a
+word in a state file. A signed approval adds the approver. Make a key once, outside
+the reach of the agent's tools:
+
+```sh
+node dist/mcp-server.js approver keygen --as alice@example.org --out ~/.config/warden/approver.key
+```
+
+It writes an Ed25519 key (mode 600, never over an existing file) and prints the
+entry for an approvers list. Put the entries in a file the operator controls:
+
+```json
+{ "approvers": [ { "name": "alice@example.org", "publicKey": "302a300506032b6570032100…" } ] }
+```
+
+Then wrap with the list and approve with the key:
+
+```sh
+node dist/mcp-server.js wrap --approvers approvers.json --id notes -- node /path/to/server.mjs
+node dist/mcp-server.js pins approve --id notes --approver-key ~/.config/warden/approver.key --as alice@example.org
+```
+
+`--approvers` implies `--require-approval`. A pin is admitted only if a listed key
+signed it under the name the list gives that key; an unsigned approval, another key,
+a borrowed name or any edited field gives `TOOL_DEF_APPROVER_UNVERIFIED`. The
+signature is over the RFC 8785 form of `{ statement: "warden-approval/1", serverId,
+toolsHash, toolsHashVersion, identityHash, approvalMode, approvedAt, by, keyId }`:
+the decision, the definitions (every advertised field), the program serving them,
+the time and the approver. `pins approve` refuses to write an approval that the
+server's `--approvers` list would not accept. `pins status` shows who signed and
+whether the list accepts it, and each verdict in `--verdict-log` names the approval
+it rested on (`approval: { approvedAt, approvalMode, toolsHash, by, keyId, verified }`).
+
+`scan --approvers approvers.json --lock warden.lock.json` checks lock entries the
+same way; `--update-lock --approver-key FILE --as NAME` signs the entries it writes.
+Ed25519 signatures are deterministic, so re-running an unchanged update writes the
+same file.
+
+Limits. A signature proves that the key's holder approved. If the guarded agent can
+read the key file, it proves only that the file was readable; WARDEN refuses a key
+readable by other users but cannot tell which processes run as you. The MCP
+`approve_mcp_server` tool never signs: an approval made through the agent's own tool
+call is not a person's. Who may be on the list, and on what evidence they approve,
+is the deployment's decision.
+
 ## Semantic inspection assists review
 
 ```sh

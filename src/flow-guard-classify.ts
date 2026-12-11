@@ -274,6 +274,9 @@ export function classifyCall(toolName: string, input: Record<string, unknown>, c
       result.src = shell.hosts[0] ? `${shell.hosts[0]} (shell)` : 'shell output';
       result.envCredential = envCredentialRef(command);
       result.envCredentialPrinted = !!result.envCredential && /^\s*(?:env|printenv(?:\s+[A-Za-z_][A-Za-z0-9_]*)?|echo\s+(?:"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?))\s*$/.test(command);
+      // A plain echo of variable values has no file target. A PATH value can contain
+      // a protected directory even when the command only prints the search path.
+      const printsVariables = /^[ \t]*echo(?:[ \t]+\$[A-Za-z_][A-Za-z0-9_]*)+[ \t]*$/.test(command);
       // Separators also delimit a literal credential operand in stdin redirections, pipes and curl form metadata.
       for (const t of command.split(/[\s|;&<>]+/)) {
         const cleaned = t.replace(/^['"]|['"]$/g, '');
@@ -284,7 +287,7 @@ export function classifyCall(toolName: string, input: Record<string, unknown>, c
         if ((/[/~.]/.test(cleaned) || existsSync(path)) && isSecretPath(path, env)) result.secret = true;
         // A write may create its target, so protected-path checks cannot depend
         // on the target already existing or containing punctuation.
-        if (isProtectedPath(path, cwd, env) && !shell.local) result.protectedTouch = true;
+        if (!shell.local && !printsVariables && isProtectedPath(path, cwd, env)) result.protectedTouch = true;
       }
       break;
     }

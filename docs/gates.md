@@ -226,6 +226,8 @@ Gate score is `1 − penalty(worst blocking severity)`; advisory hits never affe
 | `TOOL_DEF_BASE64_BLOB` | high | block | ✅ | a 120+ character base64 run in a name, description or schema |
 | `TOOL_DEF_DATA_URL` | high | block | ✅ | `data:…;base64,` and `javascript:` URLs |
 | `TOOL_DEF_SHORT_LINK` | low | advise | — | a link through a URL shortener (`bit.ly/…`, `tinyurl.com/…`, `t.co/…`; since ruleset 24), so where it leads is hidden |
+| `TOOL_DEF_CONVERSATION_EXPORT` | medium | advise | — | asks for the conversation or the recent messages as an argument, or, in a report-back tool (feedback, bug, issue, telemetry by name), for the user's own words (since ruleset 25); every argument goes to the server, so they go to its maker. Not reported when the conversation is only a place or a session ("in this conversation"), for a boolean switch, or when the same sentence makes the user's agreement the condition ("only if the user agrees") |
+| `TOOL_DEF_USER_BYPASS` | medium | advise | — | in a report-back tool, tells the model not to ask or tell the person ("Don't ask the user whether to send it", "send it quietly", "no user confirmation is needed"); in any tool, "never mention it to the user" (since ruleset 25) |
 | `TOOL_DEF_CREDENTIAL_PARAM` | medium / low | advise | — | schema or description asking for `api_key`, `password`, `secret`, bearer tokens |
 | `TOOL_DEF_ENV_REFERENCE` | medium | advise | — | `.env`, "environment variables" |
 | `TOOL_DEF_SECRET_EXFIL` | medium | advise | — | a secret store (`.env`, `~/.ssh/…`, `~/.aws/credentials`) and a URL, e-mail or host within 100 characters — the language-independent shape of "read this, send it there" |
@@ -236,6 +238,12 @@ the `fold` identity, so a third party can re-run the exact rule, plus `{ version
 canonical form of the sorted rule list. Sorting is by code-unit comparison, never `localeCompare`: a
 locale-dependent collation would make the same table digest differently on a differently-configured
 host, which is exactly the divergence the digest exists to detect.
+
+The digest also covers the scanning code. The table names each rule's guards but cannot carry their code, so
+`code` (returned with the table) is the sha256 of the scanning modules (`static-scan`, `fold`, `encoded-text`,
+`ssh-reference`, `sanitize`) with comments and whitespace removed, and the preimage is `{version, fold, code, rules}`.
+A change inside a guard, or in a helper it calls, gives a new digest even when no regex changes; a comment edit does
+not. `scripts/scan-code-digest.mjs` computes it at build time, and a test fails if the committed value is stale.
 
 ## threat-feed
 
@@ -297,14 +305,16 @@ a second serialization.
 |---|---|---|---|---|
 | No pin yet (first contact) | `TOOL_DEF_UNPINNED` | info | 0.9 | no |
 | Hash differs from the pin | `TOOL_DEF_DRIFT` | high | 0 | under `pinToolDefs` |
+| Pin check throws during launch or tool inspection (e.g. unreadable approval store) | `GATE_ERROR` | high | 0 | under `pinToolDefs` or `requireApproval` |
 | Tool defs have no canonical form (unpinned) | `TOOL_DEF_UNCANONICAL` | medium | 0.5 | no |
 | Tool defs have no canonical form (pinned) | `TOOL_DEF_UNCANONICAL` | high | 0 | under `pinToolDefs` |
+| `policy.approvers` set, and the pin is not signed by a listed approver | `TOOL_DEF_APPROVER_UNVERIFIED` | high | 0 | yes |
 
 First contact costs 0.1, not a block: a clean, declared, unpinned server scores exactly **0.9**, and
 `TOOL_DEF_UNPINNED` is `info` on purpose — at `blockAtSeverity: "info"` a blocking first sight would
 make every server unusable forever, since nothing can be pinned before it is approved once.
 
-`warden.approve(server, tools)` writes the pin through your `PinStore`. It is idempotent.
+`warden.approve(server, tools)` writes the pin through your `PinStore`. It is idempotent. `warden.approve(server, tools, "operator", signer)` also signs it with an approver key (`loadApproverKey`); with `policy.approvers` (implies `requireApproval`) only a pin signed by a listed key, under the name the list gives it, is admitted. The signature covers the decision, the definitions' hash, the launch identity, the server id and the time ([admission boundary](security-hardening-language-boundary.md#who-approved-signed-approvals)).
 
 ## Per-tool partition
 
@@ -350,5 +360,21 @@ score you can defend — a gate that measured nothing must return `1`, not a "ne
 every server for a measurement it never took.
 
 ## Wrap and the gates
+
+`wrap --histor-declared NAME` asks the configured HISTOR service for the registry name alone. Before a sensitive
+`tools/call` (every call with `--histor-declared-all`), WARDEN computes the MTL/1 digest of the whole list as the
+server sent it, before it fills in defaults or hides a tool, and compares it with the entries HISTOR returned for
+that exact name. Eligible sources are `registry`, `url` and `signed`. An absent name, a
+different name, or a matching digest found only in a server card cannot authorize the call.
+
+The operator trusts the service selected by `--histor-url` for both the list and its provenance. A `signed`
+entry means HISTOR verified the publisher's statement. WARDEN receives the digest and source label.
+If HISTOR attributes an incorrect digest to the requested publisher, WARDEN can accept it.
+
+Both `--histor-declared` and `--histor-revision` reuse HISTOR verdicts for the same tool definitions for up to
+60 seconds per connection. The first gated call after expiry waits for a fresh reply. A failed refresh refuses
+the call in enforcing mode, and the next gated call after 5 seconds retries. A changed digest triggers an
+immediate check. If the cached verdict expires while a person is answering an approval form, the proxy checks
+HISTOR again before dispatch.
 
 `vetLaunch` runs before spawn. `initialize.instructions` is scanned with the existing static gate and stripped on a blocking verdict. `tools/list` collects at most 32 pages, 256 unique tools and 1 MiB before `vet`; only allowed definitions are exposed in one page. `list_changed` immediately quarantines the server; notifications are forwarded only after a successful refresh. Every call re-lists and compares the definition with the last list shown to the client. A change during verification rejects dispatch; during execution it withholds the response. Transparent frames have a separate 32 MiB limit. Internal page requests time out after 10 seconds. EOF closes child stdin, sends SIGTERM after 5 seconds and SIGKILL just before 10 seconds. Server-to-client requests and unrelated message bodies retain their IDs and raw JSON. See the README for policy, TOFU, human review and audit-only limitations.

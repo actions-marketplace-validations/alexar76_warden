@@ -1,0 +1,23 @@
+mcp serverInfo.version: 0.41.0
+mcp protocol: 2025-03-26
+mcp tools: ["vet_mcp_server","static_scan_tools","classify_sensitive_tools","check_egress_url","canonicalize_json","list_scan_rules","status_mcp_server","approve_mcp_server","revoke_mcp_server"]
+mcp tools/list sha256: 9cb69a5e741769c99d12547d22175bb84f15157c58f8dc7ab39d86ad25f21f2a
+keygen exit: 0
+key mode: 600
+wrap first contact: blocked by WARDEN: TOOL_DEF_APPROVAL_REQUIRED; warden-mcp pins status --id fixture
+pins approve from a pipe (no terminal): refused, exit 2, 'pins requires a human terminal (TTY on stdin)'
+policy: default file absent: exit 0 
+policy: broken file: deny WARDEN flow policy: the file selected by WARDEN_FLOW_POLICY must contain valid UTF-8 JSON. Repair the policy b
+policy: broken file, WARDEN_FLOW_MODE=off: deny WARDEN flow policy: the file selected by WARDEN_FLOW_POLICY must contain valid UTF-8 JSON. Repair the policy b
+policy: named file missing: deny WARDEN flow policy: the file selected by WARDEN_FLOW_POLICY was not found. Repair the policy before retrying.
+policy: named file {}: exit 0 
+scan write lock exit: 0
+lock entries before: 1
+scan with broken config exit: 1
+lock unchanged byte for byte: true
+
+## pins approve in a pseudo-terminal (approve_pty.py), confirmation typed
+without key: exit 2 |  approve fixture / warden-mcp: This server is wrapped with --approvers and would not accept this approval (the approval carries no approver signature); approve with --approver-key FILE --as NAME of a listed approver
+with key: exit 0 | Type approve fixture to confirm: approve fixture / approve: fixture (signed by alice@example.org)
+wrap after signed approval: tools notes
+verdict log approval: {"by":"alice@example.org","keyId":"94fb909bef60","verified":true}
