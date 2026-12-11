@@ -12,11 +12,11 @@ Run it from this directory, with nothing installed (Node ≥ 20). `--project` re
 directory's config files, so the output is the same on every machine:
 
 ```bash
-npx -y @aimarket/warden@0.43.2 scan --project
+npx -y @aimarket/warden@0.43.3 scan --project
 ```
 
 ```text
-WARDEN scan 0.43.2 · ruleset 25 sha256-7cAXZ4Sst+iI… · malware list 2026-11-17 · block at high
+WARDEN scan 0.43.3 · ruleset 25 sha256-7cAXZ4Sst+iI… · malware list 2026-11-17 · block at high
   read .mcp.json (claude-code, 3 servers)
 
   ✓ allow   notes       claude-code    1 tool · score 0.90

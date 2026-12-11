@@ -113,9 +113,15 @@ The gateway is on both networks; OpenWebUI is only on `front`, so it reaches a t
 | OpenWebUI Python tools (Workspace → Tools) | `@warden_guard` around each method |
 | OpenWebUI's own tools in native function calling (`search_web`, `fetch_url`, notes, memory, code, calendar, …) | the Filter's `guard_builtin_tools`: each call through `/v1/pre` and `/v1/post` |
 | Terminal tools called from a chat (Integrations → Open Terminal) | the Filter's `guard_builtin_tools`: each call through `/v1/pre` and `/v1/post` |
-| Legacy web search, knowledge, attached files, pages | the Filter: `inlet` reports them before the model runs |
+| Legacy web search, knowledge, attached files, pages | the Filter reports sources on `inlet` and masks the assembled text on `request` |
 | The person's message, approval codes | the Filter: `inlet` |
 | Sources cited in the answer | the Filter: `outlet` |
+
+On Open WebUI versions with the `request` filter stage, including 0.11.4, WARDEN masks the assembled
+text after Open WebUI inserts extracted attachment and retrieval context. Newly found values in this pass
+are recorded as chat context. The original user message is still recorded on `inlet`.
+With `mask_messages` enabled, a failed masking pass stops a request that has files or retrieved sources.
+`mask_fail_closed` applies that rule to plain requests as well.
 
 Two rules for found text. In native function calling the web is read by the built-in `search_web` and `fetch_url`, so
 the chat counts as having read outside text when a result actually arrives, from that host, with the flow guard's
@@ -161,7 +167,7 @@ You need an OpenWebUI admin account and Node.js 22 on the machine that runs Open
 With rootless Docker, setup uses the daemon owner's UID mapping for the gateway's private bind mounts.
 
 ```bash
-npx -y @aimarket/warden@0.43.2 openwebui setup --url http://localhost:3000 --email admin@example.com
+npx -y @aimarket/warden@0.43.3 openwebui setup --url http://localhost:3000 --email admin@example.com
 ```
 
 It asks for the password (or reads `OPENWEBUI_PASSWORD`); an admin API key or JWT in `OPENWEBUI_TOKEN` works instead.
@@ -239,13 +245,13 @@ brought in a page that asks to send the chat out, one where the person asks for 
 
 Afterwards:
 
-- `npx -y @aimarket/warden@0.43.2 openwebui check` checks the Filter, including `guard_builtin_tools`. To verify the
+- `npx -y @aimarket/warden@0.43.3 openwebui check` checks the Filter, including `guard_builtin_tools`. To verify the
   terminal wrapper after an OpenWebUI upgrade, make a terminal call from a chat and check the gateway log;
-- labels: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.43.2 warden-mcp gateway labels --config
+- labels: `docker compose -p warden-gateway exec warden-gateway npx -y --package=@aimarket/warden@0.43.3 warden-mcp gateway labels --config
   /etc/warden/gateway.json` lists the tools chats used without a label; add them to
   `warden-openwebui/state/flow-policy.json` (`outbound`, `destructive`, `private`, `untrusted`), read on every call;
 - after the pilot, `"mode": "deny"` in the same file;
-- `npx -y @aimarket/warden@0.43.2 openwebui undo` puts the original connections back, switches the Filter off and stops
+- `npx -y @aimarket/warden@0.43.3 openwebui undo` puts the original connections back, switches the Filter off and stops
   the gateway. The files stay. Restart OpenWebUI to unload WARDEN's in-memory wrappers for its built-in and integrated
   terminal tools.
 
@@ -291,7 +297,7 @@ networks: { tools: {}, front: {} }
 services:
   warden-gateway:
     image: node:22-bookworm-slim
-    command: ["npx", "-y", "@aimarket/warden@0.43.2", "gateway", "--config", "/etc/warden/gateway.json"]
+    command: ["npx", "-y", "@aimarket/warden@0.43.3", "gateway", "--config", "/etc/warden/gateway.json"]
     environment:
       WARDEN_GATEWAY_TOKEN: ${WARDEN_GATEWAY_TOKEN}
       WARDEN_APPROVE_TOKEN: ${WARDEN_APPROVE_TOKEN}

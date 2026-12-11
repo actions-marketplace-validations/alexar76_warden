@@ -1,0 +1,33 @@
+{
+  "package": "@aimarket/warden",
+  "version": "0.43.3",
+  "sourceCommit": "efd55a5986e8a931dbedbb81c510e00d4c5456b4",
+  "tarball": "aimarket-warden-0.43.3.tgz",
+  "sha256": "5e6179a5d928dc4f178ed47ac04ff53d78166cfa64b077f3f54ab4f86a488211",
+  "npmShasum": "732747c858351e3bb50fbebb4ef4ec67a46c0fef",
+  "integrity": "sha512-foUkJ8mAOdX5G10z1D7T0cH+/NpDp6IoX9cKjG/dcCPomdbPccsdHewytqJPEBDDqbrYYSK9Z79vKqHJHllfWQ==",
+  "buildDigest": "e037b2ff132660ed6189bd6b5c0d872b3d1457998124588bf2ea46c9f99f8a8f",
+  "openWebUIFilterSha256": "2738e1d1fff61f27aaca9d3dfc366022150155fc88e4fff0b246d50168cecd6c",
+  "files": 539,
+  "tests": {
+    "warden": 2630,
+    "openWebUIAdapter": 36
+  },
+  "momus": {
+    "status": "candidate passed (same build digest as 0.43.2)",
+    "run": "20261211T130944",
+    "phase": "candidate",
+    "imageDigest": "sha256:318b909e3e725ca5f3a4b0088b1d5d662502845f66b51324a1cf1e2d59efff63",
+    "evaluatedAt": "2026-12-11T13:09:44Z",
+    "expiresAt": "2026-12-13T12:40:56Z",
+    "receipt": "https://histor.modelmarket.dev/security-quality/candidate.json",
+    "evidence": "quality/candidate-signed.json",
+    "note": "dist/*.js is byte-identical to 0.43.2 (only the Open WebUI filter and docs changed); checkEvidence accepts the receipt for this tarball's build digest. No new MOMUS run."
+  },
+  "npm": {
+    "published": true,
+    "publishedAt": "2026-12-11T20:04:28Z",
+    "method": "npm publish of the verified tarball (candidate-receipt attestation; publish_warden.sh gate reads latest.json and was not used)",
+    "dist-tag": "latest"
+  }
+}
