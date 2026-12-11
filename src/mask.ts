@@ -445,7 +445,7 @@ export class MaskSession {
    * (MaskRefusal). A placeholder this session does not know (another WARDEN layer's, or one that aged out) is passed on
    * unchanged: the layer that made it restores or refuses it, and as plain text it carries no value.
    */
-  restore<T>(value: T, target: MaskOrigin, encode?: (v: string) => string): RestoreResult<T> {
+  restore<T>(value: T, target: MaskOrigin & { blockCredentialRestore?: boolean }, encode?: (v: string) => string): RestoreResult<T> {
     const kinds: Record<string, number> = {};
     let restored = 0;
     const refused: string[] = [];
@@ -453,6 +453,9 @@ export class MaskSession {
       const e = this.byId.get(id.toUpperCase());
       if (!e || e.kind !== kind.toUpperCase()) return whole;
       if (this.policy(e.cls).restore === 'never') return whole;
+      if (e.cls === 'credential' && target.blockCredentialRestore) {
+        throw new MaskRefusal('WARDEN refused this call because the tool cannot receive restored credentials.');
+      }
       if (!this.allowed(e, target.server, target.tool)) { refused.push(whole); return whole; }
       e.used = ++this.clock;
       kinds[e.kind] = (kinds[e.kind] ?? 0) + 1; restored++;

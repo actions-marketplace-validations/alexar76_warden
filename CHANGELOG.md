@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.43.1 — 2026-12-15 (Open Terminal commands and audit diagnostics)
+## 0.43.2 — 2026-12-11 (Security: Open Terminal credential restoration)
+
+- The gateway refuses integrated Open Terminal calls that would restore a masked credential into
+  tool arguments, including in `audit`. It returns `mask_scope` before the tool runs. Calls without
+  credential restoration still follow the configured flow policy.
+
+## 0.43.1 — 2026-12-10 (Open Terminal commands and audit diagnostics)
 
 - WARDEN checks long multiline values in configured destination arguments with literal comparison. Open Terminal
   commands keep their normal policy decision in `audit`, `ask` and `deny`.
