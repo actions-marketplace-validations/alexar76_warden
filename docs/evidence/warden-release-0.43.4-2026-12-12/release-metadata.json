@@ -1,0 +1,39 @@
+{
+  "package": "@aimarket/warden",
+  "version": "0.43.4",
+  "preparedOn": "2026-12-12",
+  "earliestPublishDate": "2026-12-18",
+  "sourceCommit": "28aef85c330609e76b4e0446f3995c9b0dd4799f",
+  "tarball": "aimarket-warden-0.43.4.tgz",
+  "sha256": "18394be898f57018a612f23498490a002bda95641d2da657fb1a9a24d5d29fcf",
+  "npmShasum": "5948ec9a66b65439505bf473baed6c45fba17542",
+  "integrity": "sha512-e2TSVGlB9KVTVtkJhyEcWBdLGyTI+bP9akN3ZuEXPwafq2jliFzAYGBWF19OBrPOzTW+zo5pHqHdmWyqUjlA7A==",
+  "files": 539,
+  "buildDigest": "e037b2ff132660ed6189bd6b5c0d872b3d1457998124588bf2ea46c9f99f8a8f",
+  "reportScriptSha256": "e29a3ae219ab60cd223185bc81e0c7384fb613625a24b231dcf04b8086460ca6",
+  "tests": {
+    "warden": 2631,
+    "openWebUIAdapter": 36,
+    "packagedGatewayReport": "passed"
+  },
+  "momus": {
+    "status": "candidate passed (same build digest as 0.43.2 and 0.43.3)",
+    "run": "20261211T130944",
+    "phase": "candidate",
+    "imageDigest": "sha256:318b909e3e725ca5f3a4b0088b1d5d662502845f66b51324a1cf1e2d59efff63",
+    "evaluatedAt": "2026-12-11T13:09:44Z",
+    "expiresAt": "2026-12-13T12:40:56Z",
+    "receipt": "https://histor.modelmarket.dev/security-quality/candidate.json",
+    "evidence": "quality/candidate-signed.json",
+    "matchesPreviousReleaseBuildDigest": true,
+    "note": "dist/*.js byte-identical to 0.43.2/0.43.3 (build digest e037b2ff); checkEvidence accepted the signed candidate receipt for the tarball digest on 2026-12-13. No new MOMUS run."
+  },
+  "npm": {
+    "published": true,
+    "publishedAt": "2026-12-13T07:10Z",
+    "publishedBy": "alexar76",
+    "method": "npm publish of the verified tarball (candidate-receipt attestation; publish_warden.sh gate reads latest.json and was not used; prepublishOnly release-rhythm check does not run for a tarball publish)",
+    "dist-tag": "latest",
+    "ownerOverride": "Owner asked to publish on 2026-12-13, ahead of earliestPublishDate 2026-12-18"
+  }
+}
