@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.43.4 — 2026-12-18 (Open WebUI pilot reporting)
+
+- Run `node scripts/flow-log-stats.mjs <stateDir> --gateway` to report gateway policy checks and
+  audit findings by tool and reason. A masking refusal is counted separately because it can follow
+  a policy allow. Use `--since` and `--until` to report on a specific period.
+
 ## 0.43.3 — 2026-12-11 (Security: Open WebUI attachment masking)
 
 - The Open WebUI Filter masks the final request text after Open WebUI inserts attachment and retrieval

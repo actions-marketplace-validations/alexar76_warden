@@ -162,8 +162,10 @@ from an audit-only finding.
 
 Decisions go to the per-chat logs under `<stateDir>/claude-code/flow/*.log`, the same JSON lines the Claude Code
 plugin writes, plus a `gateway` event with `chat_id`, `user_id`, tool, decision, reason and resolution. Arguments and
-results are not logged. `node scripts/flow-log-stats.mjs <stateDir>` counts them; in `audit` it shows what `deny`
-would have refused.
+results are not logged. Use `node scripts/flow-log-stats.mjs <stateDir> --gateway` for the pilot report. It counts
+policy checks, groups `wouldRefuse` by tool and reason, and reports masking refusals separately because those can
+follow a policy `allow`. Use `--since` and `--until` with ISO timestamps for an inclusive start and exclusive end,
+and `--json` for machine-readable output. Measure latency and unavailability from the client or monitoring data.
 
 `warden-mcp gateway labels --config gateway.json` lists the tools chats used without an operator label, with the
 guard's guess and a `labels` block to correct and paste into the flow policy. A tool without a label is treated as an

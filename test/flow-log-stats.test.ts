@@ -61,4 +61,37 @@ describe('flow-log-stats', () => {
     const empty = mkdtempSync(join(tmpdir(), 'warden-stats-empty-')); dirs.push(empty);
     expect(execFileSync(process.execPath, [join(root, 'scripts/flow-log-stats.mjs'), empty]).toString()).toMatch(/sessions 0/);
   });
+
+  it('counts gateway checks once and reports masking refusals separately', () => {
+    const run = 'mcp__owui__terminal:0123456789abcdef01234567:run_command';
+    const docx = 'mcp__owui__terminal:0123456789abcdef01234567:warden_create_docx';
+    const at = '2026-12-14T00:00:00.001Z';
+    const checks = [
+      { ...audit[1], at },
+      { at, event: 'gateway', tool: run, decision: 'allow', resolution: 'audit', wouldRefuse: 'private_text' },
+      { at, event: 'gateway', tool: run, decision: 'allow', resolution: 'audit', wouldRefuse: 'personal_data' },
+      { at, event: 'gateway', tool: run, decision: 'allow', resolution: 'audit', wouldRefuse: 'credential_egress' },
+      { at, event: 'gateway', tool: 'terminal:run_command', kind: 'mask_refusal', decision: 'deny', reason: 'mask_scope' },
+      { at, event: 'gateway', tool: docx, decision: 'allow', resolution: 'audit' },
+      { at, event: 'gateway', tool: docx, decision: 'deny', reason: 'credential_egress' },
+      { at, event: 'gateway', tool: run, decision: 'deny', reason: 'guard_error', resolution: 'guard_error' },
+      { at, event: 'gateway', tool: run, decision: 'ask', reason: 'private_text' },
+      { at, event: 'gateway', tool: run, kind: 'mask', masked: 'SECRET×1' },
+      { at: '2026-12-26T00:00:00.000Z', event: 'gateway', tool: docx, decision: 'allow', resolution: 'audit' },
+    ];
+    const dir = stateDir({ chat: checks, hooks: audit });
+    const out = execFileSync(process.execPath, [
+      join(root, 'scripts/flow-log-stats.mjs'), '--gateway', dir, '--json',
+      '--since', '2026-12-14T00:00:00Z', '--until', '2026-12-26T00:00:00Z',
+    ]).toString();
+    expect(JSON.parse(out)).toEqual({
+      sessions: 1, checks: 7, byDecision: { allow: 4, ask: 1, deny: 2 },
+      auditChecks: 4, auditWouldRefuseInDeny: 3,
+      auditChecksByTool: { [run]: 3, [docx]: 1 },
+      auditByReason: { private_text: 1, personal_data: 1, credential_egress: 1 },
+      auditByToolAndReason: { [run]: { private_text: 1, personal_data: 1, credential_egress: 1 } },
+      deniedByReason: { credential_egress: 1, guard_error: 1 },
+      maskRefusals: 1,
+    });
+  });
 });
