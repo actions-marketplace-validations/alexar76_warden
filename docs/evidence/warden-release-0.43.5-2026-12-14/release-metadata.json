@@ -1,0 +1,35 @@
+{
+  "package": "@aimarket/warden",
+  "version": "0.43.5",
+  "preparedOn": "2026-12-14",
+  "earliestPublishDate": "2026-12-25",
+  "sourceCommit": "9cbe4b01333a1e4e3456fd8e80c5b8700b37284f",
+  "tarball": "aimarket-warden-0.43.5.tgz",
+  "sha256": "41d27bb0b43993ad2ee5170b4a47ad1e651d10bb82f306ddd6be4976ae363dc9",
+  "npmShasum": "9d40d50508ac13ede90145e3ef6294efcc24d59d",
+  "integrity": "sha512-sb6Z5ZbYZhDSzZgGKrUGvh5DqFRz8UCTSf0MapA9ldmXkNJwFaip4z/mQVCTC6gC7/5/rDhpqVuMB8zejtlaGA==",
+  "files": 539,
+  "buildDigest": "227777e00ba425d3fa256bffa311a34ad360a1d0b0749bfcf1c714e491768596",
+  "tests": {
+    "warden": 2633,
+    "redteam": "0 of 28 delivered, 0 of 4 field regressions",
+    "ruleset": "passed",
+    "docVersions": "passed"
+  },
+  "momus": {
+    "status": "candidate passed",
+    "run": "20261214T103201",
+    "phase": "candidate",
+    "imageDigest": "sha256:51289c0b22056b084fecbfb9a5c34b922c91335020d9c7d84fc39bcb313b78e0",
+    "builtFrom": "histor-histor:01411-20261214 = sha256:0902cd995967efc840e7067a1ac7faa1c0c4966b7b8fe7cac3060843489a5240 (live HISTOR, MOMUS live binding)",
+    "evaluatedAt": "2026-12-14T10:32:01Z",
+    "expiresAt": "2026-12-16T03:26:12Z",
+    "receipt": "https://histor.modelmarket.dev/security-quality/candidate.json",
+    "evidence": "quality/candidate-signed.json",
+    "checkEvidence": "quality/checkEvidence.log"
+  },
+  "releaseRhythm": "0.43.4 is dated 2026-12-18 in the CHANGELOG; the weekly rule allows 0.43.5 from 2026-12-25. The fix is not a bypass fix, so the heading carries no 'security'. Publishing earlier needs the owner's override (as 0.43.4 had); after 2026-12-16 03:26Z the candidate receipt has expired and MOMUS must evaluate again.",
+  "npm": {
+    "published": false
+  }
+}
