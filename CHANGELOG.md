@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.43.5 — 2026-12-14 (legacy pins are compared under their own rules)
+
+- A pin approved before `toolsHashVersion: 2` covered only `name`, `description` and `inputSchema`. When such a
+  server listed a tool with any other member (`title`, `annotations`, …), WARDEN reported `TOOL_DEF_DRIFT`
+  ("Possible rug-pull") next to `PIN_FORMAT_UPGRADE_REQUIRED`, though nothing the pin covered had changed. The legacy
+  pin is now compared with a hash over the members it covered: a difference there is drift; a difference only in
+  members it never covered is the format upgrade alone. The call is blocked in both cases, as before.
+
 ## 0.43.4 — 2026-12-18 (Open WebUI pilot reporting)
 
 - Run `node scripts/flow-log-stats.mjs <stateDir> --gateway` to report gateway policy checks and

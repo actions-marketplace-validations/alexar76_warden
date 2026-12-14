@@ -84,11 +84,17 @@ export class PinningGate implements WardenGate {
     }
 
     const findings: WardenFinding[] = [];
-    if (pin.toolsHashVersion !== 2 && input.tools.some(t => Object.keys(t).some(k => !["name", "description", "inputSchema"].includes(k) && t[k] !== undefined))) {
+    const legacy = pin.toolsHashVersion !== 2;
+    if (legacy && input.tools.some(t => Object.keys(t).some(k => !LEGACY_PIN_MEMBERS.includes(k) && t[k] !== undefined))) {
       findings.push({ gate: this.name, severity: "high", code: "PIN_FORMAT_UPGRADE_REQUIRED",
         message: "This legacy approval did not cover extended tool fields; review and approve a v2 snapshot." });
     }
-    if (pin.toolsHash !== hash) {
+    // A legacy pin hashed name, description and inputSchema only. Compared with a hash over every field it
+    // differs whenever a tool carries any other member, whether or not anything changed, so it is compared
+    // under its own rules: a difference there is drift; a difference only in the fields it never covered is
+    // the format upgrade above, not a rug-pull.
+    const drifted = legacy ? pin.toolsHash !== hash && pin.toolsHash !== legacyPinToolsHash(input.tools) : pin.toolsHash !== hash;
+    if (drifted) {
       findings.push({
         gate: this.name,
         severity: "high",
@@ -258,6 +264,22 @@ export function pinToolsHash(tools: ToolDef[]): string {
   } catch (err) {
     if (!(err instanceof CanonicalizationError) || (err.code !== "AWR-CANON-001" && err.code !== "AWR-CANON-002")) throw err;
     return RFC8785_PIN_PREFIX + createHash("sha256").update(canonicalizeRfc8785(canonicalToolSet(tools)), "utf8").digest("hex");
+  }
+}
+
+/** The tool members a pin without `toolsHashVersion: 2` covered. */
+const LEGACY_PIN_MEMBERS = ["name", "description", "inputSchema"];
+
+/**
+ * {@link pinToolsHash} under a legacy pin's rules: each tool reduced to the members it covered. `undefined` when
+ * that reduced set has no canonical form, which compares unequal to every pin.
+ */
+function legacyPinToolsHash(tools: ToolDef[]): string | undefined {
+  try {
+    return pinToolsHash(tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));
+  } catch (err) {
+    if (err instanceof CanonicalizationError) return undefined;
+    throw err;
   }
 }
 
