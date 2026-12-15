@@ -17,6 +17,7 @@ requirements:
 #   (WARDEN_SECRET_…), and personal data too when the gateway's mask config turns it on (/v1/mask). The table that links
 #   a placeholder to its value stays in the gateway's memory.
 # - request: masks the final text after Open WebUI adds retrieved file and web context, before each model call.
+#   In document-edit mode, refuse the draft if a credential is found or the source cannot be checked.
 # - outlet: records the sources the answer was built from (web pages it cites); with reveal_answers (default on) the
 #   person sees the answer with personal data back in place of its placeholders (/v1/reveal); credentials stay masked.
 # - built-in tools: the model's placeholders become real values for the tool (/v1/pre returns tool_input), and the
@@ -354,6 +355,37 @@ def file_sources(files: Any) -> list:
     return out
 
 
+def _document_edit(meta: dict) -> bool:
+    features = meta.get("features")
+    return isinstance(features, dict) and features.get("warden_document_edit") is True
+
+
+def _edit_file_id(meta: dict) -> str:
+    files = meta.get("files")
+    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
+        raise RuntimeError("source_check_unavailable")
+    file = files[0]
+    file_id = file.get("id")
+    if (file.get("type") != "file" or file.get("context") != "full" or "file" in file or
+            not isinstance(file_id, str) or not file_id):
+        raise RuntimeError("source_check_unavailable")
+    return file_id
+
+
+def _edit_source_text(meta: dict, file_id: str) -> str:
+    # Open WebUI full-context retrieval returns one document for the stored file.
+    sources = meta.get("sources")
+    if not isinstance(sources, list) or len(sources) != 1 or not isinstance(sources[0], dict):
+        raise RuntimeError("source_check_unavailable")
+    source = sources[0]
+    ref, documents = source.get("source"), source.get("document")
+    if (not isinstance(ref, dict) or ref.get("type") != "file" or ref.get("id") != file_id or
+            not isinstance(documents, list) or len(documents) != 1 or
+            not isinstance(documents[0], str) or not documents[0].strip()):
+        raise RuntimeError("source_check_unavailable")
+    return documents[0]
+
+
 def answer_sources(messages: Any) -> list:
     """Web URLs the last assistant message cites (OpenWebUI `sources`)."""
     for m in reversed(messages if isinstance(messages, list) else []):
@@ -437,6 +469,11 @@ class Filter:
         meta = __metadata__ or {}
         chat_id = str(meta.get("chat_id") or body.get("chat_id") or "")
         user_id = str((__user__ or {}).get("id") or "")
+        document_edit = _document_edit(meta)
+        if document_edit:
+            _edit_file_id(meta)
+            if not (chat_id and user_id and self.valves.mask_messages):
+                raise RuntimeError("source_check_unavailable")
         if not chat_id:
             # No chat id: the gateway judges this chat's proxied tool calls as made after outside text.
             return body
@@ -489,6 +526,8 @@ class Filter:
             body["messages"] = [m for m in msgs[:-1] if isinstance(m, dict) and m.get("role") == "system"] + msgs[-1:]
             await self._warn(__event_emitter__, f"WARDEN недоступен ({failed}): ранние сообщения чата не переданы модели")
         if failed:
+            if document_edit:
+                raise RuntimeError("source_check_unavailable")
             # Outside text that WARDEN could not record must not reach the model: this message goes without its web
             # search and files.
             body.pop("files", None)
@@ -505,22 +544,34 @@ class Filter:
 
     async def request(self, body: dict, __user__: Optional[dict] = None, __metadata__: Optional[dict] = None,
                       __event_emitter__=None) -> dict:
-        if not self.valves.mask_messages:
-            return body
-        meta = __metadata__ or {}
         payload_meta = body.get("metadata") or {}
+        meta = __metadata__ if __metadata__ is not None else payload_meta
+        document_edit = _document_edit(meta)
+        if not self.valves.mask_messages:
+            if document_edit:
+                raise RuntimeError("source_check_unavailable")
+            return body
         who = {
             "chat_id": str(meta.get("chat_id") or payload_meta.get("chat_id") or body.get("chat_id") or ""),
             "user_id": str((__user__ or {}).get("id") or ""),
         }
         has_context = any(data.get("files") or data.get("sources") for data in (meta, payload_meta, body))
+        edit_source = None
+        if document_edit:
+            if not (who["chat_id"] and who["user_id"]):
+                raise RuntimeError("source_check_unavailable")
+            edit_source = _edit_source_text(meta, _edit_file_id(meta))
         # Open WebUI can put retrieved text in a user or system message. Neither role
         # establishes its origin. Keep origins already recorded by the inlet and tool guards.
-        await self._mask_messages(who, body, __event_emitter__, final_request=True, require_masking=has_context)
+        await self._mask_messages(who, body, __event_emitter__, final_request=True,
+                                  require_masking=has_context, edit_source=edit_source)
+        if document_edit and __event_emitter__:
+            await __event_emitter__({"type": "status", "data": {
+                "action": "warden_document_edit", "code": "source_checked", "done": True, "hidden": True}})
         return body
 
     async def _mask_messages(self, who: dict, body: dict, emitter, *, final_request: bool = False,
-                             require_masking: bool = False) -> None:
+                             require_masking: bool = False, edit_source: Optional[str] = None) -> None:
         """Replace credentials (and personal data, when on) in the text of every message with the gateway's placeholders.
 
         Only text: an image part's data URL is not text and is left alone. The person's own messages are masked with origin
@@ -537,9 +588,6 @@ class Filter:
                 for i, part in enumerate(content):
                     if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str) and part["text"]:
                         slots.append((m, i, m.get("role")))
-        if not slots:
-            return
-
         def text_of(slot):
             m, i, _ = slot
             return m["content"] if i is None else m["content"][i]["text"]
@@ -550,6 +598,11 @@ class Filter:
                 m["content"] = value
             else:
                 m["content"][i] = {**m["content"][i], "text": value}
+
+        if edit_source is not None and not any(edit_source in text_of(slot) for slot in slots):
+            raise RuntimeError("source_check_unavailable")
+        if not slots:
+            return
 
         if final_request:
             groups = [({"server": "openwebui-chat"}, slots)]
@@ -562,16 +615,28 @@ class Filter:
             for origin, group in groups:
                 if not group:
                     continue
-                r = await self._call("/v1/mask", {**who, **origin, "value": [text_of(s) for s in group], "history": True})
+                args = {**who, **origin, "value": [text_of(s) for s in group], "history": True}
+                if edit_source is not None:
+                    args["require_credentials"] = True
+                r = await self._call("/v1/mask", args)
                 values = r.get("value") if isinstance(r, dict) else None
                 total = r.get("total") if isinstance(r, dict) else None
                 if (not isinstance(values, list) or len(values) != len(group) or
                         not all(isinstance(value, str) for value in values) or type(total) is not int or total < 0):
                     raise GatewayRefused("invalid masking response")
+                if edit_source is not None:
+                    counts = r.get("counts")
+                    if (r.get("credentials_checked") is not True or not isinstance(counts, dict) or
+                            any(type(n) is not int or n < 0 for n in counts.values()) or sum(counts.values()) != total):
+                        raise GatewayRefused("credential check unavailable")
+                    if counts.get("SECRET", 0):
+                        raise RuntimeError("secret_in_source")
                 if total:
                     for s, v in zip(group, values):
                         set_text(s, v)
         except (GatewayUnavailable, GatewayRefused):
+            if edit_source is not None:
+                raise RuntimeError("source_check_unavailable") from None
             if require_masking or self.valves.mask_fail_closed:
                 raise RuntimeError("WARDEN could not mask this request. It was not sent to the model.") from None
             await self._warn(emitter, "WARDEN не смог замаскировать текст. Запрос продолжится без этой проверки.")

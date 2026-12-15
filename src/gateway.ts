@@ -123,8 +123,13 @@ export function createGateway(config: GatewayConfig, env: NodeJS.ProcessEnv = pr
           // `origin: "user"` for the person's own words; otherwise the server (and tool) the text came from.
           const origin = b.origin === 'user' ? USER_ORIGIN : typeof b.server === 'string' && b.server ? b.server : 'openwebui';
           const tool = typeof b.tool_name === 'string' ? b.tool_name : undefined;
+          const requireCredentials = b.require_credentials === true;
+          if (requireCredentials && !decider.masker.checksCredentials({ server: origin, tool })) {
+            throw new GatewayError(503, 'Credential masking is disabled for this origin');
+          }
           const masked = decider.mask(w, origin, tool, b.value, b.history === true);
-          return send(res, 200, { value: masked.value, total: masked.total, counts: masked.counts, ...(masked.note ? { note: masked.note } : {}) });
+          return send(res, 200, { value: masked.value, total: masked.total, counts: masked.counts,
+            ...(requireCredentials ? { credentials_checked: true } : {}), ...(masked.note ? { note: masked.note } : {}) });
         }
         case '/v1/restore': {
           const server = typeof b.server === 'string' && b.server ? b.server : 'openwebui';

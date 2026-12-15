@@ -116,6 +116,24 @@ async function v1(base: string, path: string, body: any, token = TOKEN): Promise
   return { status: r.status, body: await r.json() };
 }
 
+it('attests credential checks only when masking covers the requested origin', async () => {
+  const args = { chat_id: 'edit', user_id: 'u1', server: 'openwebui-chat', value: ['Plain document'], require_credentials: true };
+  const base = await start(setup([]).g);
+  expect(await v1(base, 'mask', args)).toEqual({
+    status: 200, body: { value: args.value, total: 0, counts: {}, credentials_checked: true },
+  });
+  const key = 'ghp_' + 'Ab12'.repeat(9);
+  const masked = await v1(base, 'mask', { ...args, value: ['Token: ' + key] });
+  expect(masked.body).toMatchObject({ counts: { SECRET: 1 }, credentials_checked: true });
+  expect(masked.body.value[0]).not.toContain(key);
+  for (const mask of [{ credentials: false }, { credentials: { exceptTools: ['openwebui-chat/*'] } }]) {
+    const disabled = await start(setup([], { mask }).g);
+    expect((await v1(disabled, 'mask', args)).status).toBe(503);
+    const normal = await v1(disabled, 'mask', { ...args, require_credentials: false });
+    expect(normal).toEqual({ status: 200, body: { value: args.value, total: 0, counts: {} } });
+  }
+});
+
 const call = (id: number, name: string, args: any) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 const text = (r: any) => (r.body.result?.content ?? []).map((c: any) => c.text).join('\n');
 

@@ -1,0 +1,32 @@
+{
+  "package": "@aimarket/warden",
+  "version": "0.43.5",
+  "preparedOn": "2026-12-15",
+  "earliestPublishDate": "2026-12-25",
+  "sourceCommit": "ad22e6e3c25030b8d1eb1429f982c96d13e608be",
+  "includes": [
+    "Legacy pin drift reporting",
+    "Document editing source check (AI-43)"
+  ],
+  "supersedes": "../warden-release-0.43.5-2026-12-14/release-metadata.json",
+  "tarball": "aimarket-warden-0.43.5.tgz",
+  "sha256": "e925dc0d9db948b11e9e4f4a3d3f58d0ab441a41d3f4d2f69083fdb7081211b3",
+  "npmShasum": "f0eb1c995c1440ea192ceb168c20d80f7ff00621",
+  "integrity": "sha512-wdfQ0nIlFucxvdSkWGDv/4XtQAfW/BxHQVtSy8FzCc26JQvO7+bVaYtIZkcdNU7avXgnajBAnMSxrxF/DpYxXg==",
+  "files": 539,
+  "buildDigest": "74dcf870b623a2e9fa1d03400a0f1ae43ffa24d4652fc55b2c9a02dce7df8453",
+  "openWebUIFilterSha256": "c8a81afc263dead86500fdb5c27021586095fa96e1fed2335dc3a0da325c1f1f",
+  "tests": {
+    "warden": 2634,
+    "openWebUIAdapter": 38,
+    "packagedOpenWebUIDocumentEdit": "passed with local gateway and Open WebUI v0.11.4 filter and chat handlers",
+    "flowRegressions": "passed"
+  },
+  "momus": {
+    "status": "pending",
+    "previousCandidateBuildDigest": "227777e00ba425d3fa256bffa311a34ad360a1d0b0749bfcf1c714e491768596"
+  },
+  "npm": {
+    "published": false
+  }
+}
