@@ -123,6 +123,16 @@ are recorded as chat context. The original user message is still recorded on `in
 With `mask_messages` enabled, a failed masking pass stops a request that has files or retrieved sources.
 `mask_fail_closed` applies that rule to plain requests as well.
 
+For an editing client on Open WebUI 0.11.4, set `features.warden_document_edit: true` on
+`POST /api/chat/completions`. Send one stored file in `files` as `{type: "file", id, context: "full"}`
+and use a separate editing chat with `tools: []`. The Filter checks the retrieved text in the assembled
+request before draft generation. It stops with `secret_in_source` if WARDEN detects a credential,
+or `source_check_unavailable` if it cannot verify the source or perform credential masking.
+Open WebUI delivers the code in `chat:message:error` under `data.error.content` and stores it on the
+assistant message. A successful check emits `status` with `data.action: "warden_document_edit"` and
+`data.code: "source_checked"`. Enable Apply only after that event and a completed draft for the
+same chat and assistant message. Keep Apply disabled on a missing signal or an error.
+
 Two rules for found text. In native function calling the web is read by the built-in `search_web` and `fetch_url`, so
 the chat counts as having read outside text when a result actually arrives, from that host, with the flow guard's
 instruction check on the text: a chat with web search switched on whose model never searched stays clean. Text that

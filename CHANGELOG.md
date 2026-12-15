@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.43.5 — 2026-12-14 (legacy pins are compared under their own rules)
+## 0.43.5 — 2026-12-25 (Open WebUI document editing and legacy pin reporting)
+
+- Open WebUI clients can request checked document editing with `features.warden_document_edit`.
+  The Filter stops before draft generation with `secret_in_source` when the assembled request
+  contains a credential. It emits `source_checked` after a successful check so clients can gate
+  applying a completed draft on a server result.
 
 - A pin approved before `toolsHashVersion: 2` covered only `name`, `description` and `inputSchema`. When such a
   server listed a tool with any other member (`title`, `annotations`, …), WARDEN reported `TOOL_DEF_DRIFT`

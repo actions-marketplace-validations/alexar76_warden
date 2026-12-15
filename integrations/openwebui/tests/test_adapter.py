@@ -618,6 +618,58 @@ class MaskingTest(unittest.TestCase):
         self.assertEqual(body["messages"][0]["content"][0]["text"], "Document: WARDEN_SECRET_7Q2M9XD4RK")
         self.assertEqual(body["messages"][0]["content"][1]["image_url"]["url"], "data:image/png;base64,abc")
 
+    def test_document_edit_reports_only_completed_source_checks(self):
+        filename = {"type": "file", "id": "file-1", "context": "full"}
+        events = AsyncMock()
+        source = "Document contents."
+        meta = {**self.meta, "features": {"warden_document_edit": True}, "files": [filename],
+                "sources": [{"source": filename, "document": [source]}]}
+        body = {"messages": [{"role": "system", "content": "<source>" + source + "</source>"},
+                             {"role": "user", "content": "Fix the typo."}]}
+        values = [m["content"] for m in body["messages"]]
+        checked = {"value": values, "total": 0, "counts": {}, "credentials_checked": True}
+        self.gw.replies["/v1/mask"] = checked
+        self.assertIs(run(self.f.request(body, __user__=self.user, __metadata__=meta, __event_emitter__=events)), body)
+        events.assert_awaited_once_with({"type": "status", "data": {
+            "action": "warden_document_edit", "code": "source_checked", "done": True, "hidden": True}})
+        self.assertTrue(self.gw.requests[-1][1]["require_credentials"])
+        events.reset_mock()
+
+        for reply, error in [
+            ({**checked, "value": ["<source>masked</source>", values[1]], "total": 1, "counts": {"SECRET": 1}},
+             "secret_in_source"),
+            ({**checked, "credentials_checked": False}, "source_check_unavailable"),
+            ({**checked, "total": 1}, "source_check_unavailable"),
+            ((503, {"error": "gateway offline"}), "source_check_unavailable"),
+        ]:
+            with self.subTest(error=error, reply=reply):
+                self.gw.replies["/v1/mask"] = reply
+                with self.assertRaisesRegex(RuntimeError, "^" + error + "$"):
+                    run(self.f.request(body, __user__=self.user, __metadata__=meta, __event_emitter__=events))
+        events.assert_not_awaited()
+
+        personal = {**checked, "total": 1, "counts": {"EMAIL": 1}}
+        self.gw.replies["/v1/mask"] = personal
+        run(self.f.request(body, __user__=self.user, __metadata__=meta, __event_emitter__=events))
+        events.assert_awaited_once()
+
+    def test_document_edit_refuses_missing_or_mismatched_source(self):
+        file = {"type": "file", "id": "file-1", "context": "full"}
+        body = {"messages": [{"role": "user", "content": "Fix the typo."}]}
+        meta = {**self.meta, "features": {"warden_document_edit": True}, "files": [file]}
+        for sources in ([], [{"source": {**file, "id": "wrong"}, "document": ["Fix the typo."]}],
+                        [{"source": file, "document": ["The source is absent from the model payload."]}]):
+            with self.subTest(sources=sources):
+                with self.assertRaisesRegex(RuntimeError, "^source_check_unavailable$"):
+                    run(self.f.request(body, __user__=self.user, __metadata__={**meta, "sources": sources}))
+        self.assertEqual(self.gw.paths(), [])
+        self.gw.replies["/v1/source"] = (503, {"error": "gateway offline"})
+        with self.assertRaisesRegex(RuntimeError, "^source_check_unavailable$"):
+            run(self.f.inlet(body, __user__=self.user, __metadata__=meta))
+        self.f.valves.mask_messages = False
+        with self.assertRaisesRegex(RuntimeError, "^source_check_unavailable$"):
+            run(self.f.request(body, __user__=self.user, __metadata__=meta))
+
     def test_request_with_external_context_stops_on_failed_or_invalid_masking(self):
         body = {"messages": [{"role": "user", "content": "The expanded document context."}]}
         for reply in ((503, {"error": "gateway offline"}), {}, {"value": [None], "total": 1}):

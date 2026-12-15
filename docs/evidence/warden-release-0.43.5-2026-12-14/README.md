@@ -1,5 +1,7 @@
 # WARDEN 0.43.5 release (prepared 2026-12-14)
 
+Use the [15 December candidate](../warden-release-0.43.5-2026-12-15/release-metadata.json) for the next MOMUS run and npm publication. It includes the document editing source check and has a new build digest.
+
 Legacy pins (approved before `toolsHashVersion: 2`) are compared under their own rules, so a server that only gained
 a member the pin never covered is reported as needing the format upgrade, not as "Possible rug-pull". See CHANGELOG.
 

@@ -362,11 +362,16 @@ export class Masker {
 
   /** Spans to mask in one string, for an origin. */
   spans(text: string, origin: MaskOrigin, field: string | undefined, known: readonly string[]): Span[] {
-    const { credentials: c, personal: p } = this.config;
+    const p = this.config.personal;
     const spans: Span[] = [];
-    if (c.enabled && !exceptMatch(c.exceptTools, origin)) spans.push(...credentialSpans(text, known, field));
+    if (this.checksCredentials(origin)) spans.push(...credentialSpans(text, known, field));
     if (p.enabled && !exceptMatch(p.exceptTools, origin)) spans.push(...personalSpans(text, p));
     return spans.length ? resolveSpans(text, spans) : spans;
+  }
+
+  checksCredentials(origin: MaskOrigin): boolean {
+    const { enabled, exceptTools } = this.config.credentials;
+    return enabled && !exceptMatch(exceptTools, origin);
   }
 }
 
