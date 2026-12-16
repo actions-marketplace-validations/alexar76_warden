@@ -79,6 +79,47 @@ git add .mcp.json warden.lock.json
 
 服务器的条目还带有 `mtlDigest`：其工具集的 [MTL/1](https://github.com/alexar76/awr) 摘要，也就是 [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) 的 contract 摘要，与 HISTOR 为该服务器记录的值相同。[CrawlCheck 的 lockfile](https://crawlcheck.io/spec/mcp-lockfile) 把同一个值存为 `tool_set_digest.contract.digest`（`jcs_v1.tools_sha256`）。因此，维护其中一个 lock 的团队可以直接拿它与另一个 lock 或 HISTOR 核对，无需任何转换。2026 年 12 月 2 日和 9 日在线上服务器上比对过：对两者都读到的每个服务器，两个 lock 中的摘要相同。
 
+## 代理技能（skills）：同一个 lock 文件
+
+*自 0.43.5 起。*
+
+技能是一个文件夹，里面有模型会读取的 `SKILL.md`，以及它指向的脚本和文件。有人读过一次之后，它仍可能改变。`scan` 列出代理会加载的技能，并把每个技能的每个文件记录在与服务器相同的 lock 中。
+
+- 项目中：`.claude/skills`, `.agents/skills`, `.cursor/skills`, `.codex/skills`, `.github/skills`。这些文件夹总是会被读取。
+- 用户目录：`~/.claude/skills`, `~/.agents/skills`, `~/.config/agents/skills`, `~/.cursor/skills`, `~/.codex/skills`, `~/.copilot/skills`。只有在扫描整台机器时才读取（不带 `--project`，也没有指定配置文件）。
+- `--skills DIR` 添加一个技能文件夹或单个技能。`--no-skills` 关闭技能读取。
+
+```bash
+warden-mcp scan --project --lock warden.lock.json --update-lock   # 在读过这些技能之后
+git add .claude/skills warden.lock.json
+```
+
+每个文件都计算 SHA-256。技能内部的链接不会被跟随：链接按其指向的位置记录，因此移动链接会改变摘要。`.git`、`.DS_Store` 和 `__pycache__` 不计入。超过 2,000 个文件或 64 MB 的技能会被报告为未读取，而不是部分读取。被链接到多个代理文件夹中的同一个文件夹只读取一次。
+
+`--update-lock` 写入 `skills` 部分。只使用 `--lock` 时：
+
+- lock 中没有的技能会被阻止（`SKILL_LOCK_MISSING`）；
+- 有文件被修改、新增或删除的技能会被阻止（`SKILL_DRIFT`），报告会列出这些文件；
+- 无法读取的技能会被阻止（`SKILL_UNREADABLE`）。
+
+由早期版本写入的 lock 没有 `skills` 部分。在 `--update-lock` 添加该部分之前，其中的技能不会被比较，扫描会说明有多少技能未被比较，因此升级不会让原本通过的检查失败。
+
+`scan` 不判断技能说了什么，也不判断其脚本做了什么。它输出提示，提示从不阻止，也不改变退出码。对技能中的 Markdown 文件会输出两类提示：
+
+- WARDEN 针对工具描述的规则在阻止级别上的发现，但不包括“一个工具指挥另一个工具”的规则：这条规则在技能文本上误判太多（会阻止下面 105 个文件中的 7 个）；
+- 五个安装期指标：把下载内容直接通过管道交给 shell（`SKILL_PIPE_TO_SHELL`）、在命令中解码 base64 文本（`SKILL_ENCODED_COMMAND`）、给出待下载压缩包的密码（`SKILL_PASSWORD_ARCHIVE`）、粘贴站点或请求捕获站点（`SKILL_PASTE_SITE`）、指向裸 IP 地址的链接（`SKILL_RAW_IP_URL`）。
+
+测量于 2026 年 12 月 16 日，针对技能的 Markdown 文本：
+
+| 数据集 | 技能数 | 有提示 | 仅由工具描述规则产生 |
+|---|---|---|---|
+| 2026 年 2 月注册表攻击活动中的恶意技能（[agent-skill-malware](https://huggingface.co/datasets/yoonholee/agent-skill-malware)，修订 `5cff435d`） | 124 | 99（80%） | 8（6%） |
+| 同一数据集中的良性注册表技能 | 223 | 6（2.7%） | 2 |
+| 七个广泛使用的仓库中的 `SKILL.md` 文件，读取于 2026 年 12 月 15 日 | 105 | 0 | 0 |
+| [SkillHarm](https://huggingface.co/datasets/osunlp/SkillHarm) 中被投毒的技能（固定载荷集，修订 `cc21f909`） | 687 | 7（1.0%） | 6 |
+
+这些指标是根据该数据集卡片上的描述编写的，而不是根据其样本，并且在第一次运行后没有修改。它们描述的仍然只是一类攻击活动，即需要下载并运行的虚假“前置条件”，因此 80% 说明的是它们能看到这一类中的多少，而不能说明下一类。SkillHarm 就是下一类：其中被投毒的技能由模型编写，读起来像普通说明，687 个中有 7 个得到提示。把指令藏在脚本、PDF 或第二步中的技能不会得到提示：脚本只计算哈希，不读取内容。六个有提示的良性技能分别是把安装程序通过管道交给 shell（2 个）、在压缩包旁给出密码（2 个）或索要密钥（2 个）。方法、脚本和全部计数：[docs/evidence/skill-notes-2026-12-16](https://github.com/alexar76/warden/tree/main/docs/evidence/skill-notes-2026-12-16)。Claude Code 的会话检查仍只针对服务器，不读取技能。
+
 ## GitHub Action
 
 ```yaml

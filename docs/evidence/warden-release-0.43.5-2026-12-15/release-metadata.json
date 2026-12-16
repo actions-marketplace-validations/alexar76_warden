@@ -24,9 +24,11 @@
   },
   "momus": {
     "status": "pending",
-    "previousCandidateBuildDigest": "227777e00ba425d3fa256bffa311a34ad360a1d0b0749bfcf1c714e491768596"
+    "previousCandidateBuildDigest": "227777e00ba425d3fa256bffa311a34ad360a1d0b0749bfcf1c714e491768596",
+    "note": "Candidate receipt in candidate.json names the superseded 227777e0 build; a new candidate run for 74dcf870 is needed. See README.md."
   },
   "npm": {
     "published": false
-  }
+  },
+  "qualityGate": "check-quality-gate.mjs --accept-candidate (check:quality:publish) accepts a signed candidate.json for the exact digest; deploy gate stays latest.json only"
 }

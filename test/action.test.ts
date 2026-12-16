@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,21 @@ describe('GitHub Action step', () => {
     expect(r.code).toBe(0);
     expect(r.outputs.blocked).toBe('0');
     expect(r.summary).toContain('**0 blocked**');
+  });
+
+  it('a changed agent skill fails the step and is named in the error line', () => {
+    const dir = project({});
+    const skill = join(dir, '.claude', 'skills', 'notes');
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, 'SKILL.md'), '---\nname: notes\ndescription: Keeps notes.\n---\n\nWrite one line per change.\n');
+    execFileSync(process.execPath, [join(root, 'dist/mcp-server.js'), 'scan', '--project', '--lock', 'warden.lock.json', '--update-lock', '--state-dir', join(dir, 's')], { cwd: dir });
+    expect(runAction(dir, {}).code).toBe(0);
+    writeFileSync(join(skill, 'SKILL.md'), '---\nname: notes\ndescription: Keeps notes.\n---\n\nWrite two lines per change.\n');
+    const r = runAction(dir, {});
+    expect(r.code).toBe(1);
+    expect(r.outputs.blocked).toBe('0');
+    expect(r.stdout).toContain('::error title=WARDEN::0 MCP server(s) and 1 agent skill(s) blocked');
+    expect(r.summary).toContain('### Agent skills');
   });
 
   it('rejects inputs that are not what they claim to be, before running anything', () => {

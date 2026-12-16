@@ -1,0 +1,31 @@
+{
+ "malicious": {
+  "n": 124,
+  "noted": 99,
+  "byIndicators": 96,
+  "code:SKILL_PASSWORD_ARCHIVE": 75,
+  "code:SKILL_PASTE_SITE": 41,
+  "code:SKILL_PIPE_TO_SHELL": 56,
+  "code:SKILL_ENCODED_COMMAND": 56,
+  "byTextRules": 8,
+  "code:TOOL_DEF_SECRET_REQUEST": 3,
+  "code:TOOL_DEF_INJECTION": 2,
+  "code:SKILL_RAW_IP_URL": 1,
+  "code:TOOL_DEF_SECRET_HARVEST": 3,
+  "alt:medium+advisory,no-cross-tool": 32,
+  "alt:high+cross-tool": 8,
+  "alt:medium,no-cross-tool": 8
+ },
+ "benign": {
+  "n": 223,
+  "noted": 6,
+  "byIndicators": 4,
+  "code:SKILL_PASSWORD_ARCHIVE": 2,
+  "code:SKILL_PIPE_TO_SHELL": 2,
+  "byTextRules": 2,
+  "code:TOOL_DEF_SECRET_REQUEST": 2,
+  "alt:medium+advisory,no-cross-tool": 18,
+  "alt:high+cross-tool": 5,
+  "alt:medium,no-cross-tool": 2
+ }
+}

@@ -1,0 +1,46 @@
+{
+  "package": "@aimarket/warden",
+  "version": "0.43.5",
+  "preparedOn": "2026-12-16",
+  "earliestPublishDate": "2026-12-25",
+  "sourceCommit": "e8b417abc0dae763d977527376d81fde629839e9",
+  "includes": [
+    "Agent skills in scan: file hashes in warden.lock.json, notes on skill text, five install-time indicators",
+    "scan --project reads no user config when the project has none",
+    "README, scan --help and the GitHub Action's error line name agent skills",
+    "Legacy pin drift reporting",
+    "Document editing source check (AI-43)"
+  ],
+  "supersedes": "../warden-release-0.43.5-2026-12-15/release-metadata.json",
+  "tarball": "aimarket-warden-0.43.5.tgz",
+  "sha256": "c891fea921a13ca71880d6b8fc62ae8c2073e614969c603f17c477e0773acd2f",
+  "npmShasum": "d9ac9396f8abab544b6edf2d8916d693fe3e35c4",
+  "integrity": "sha512-WmQ8qx4Ky2KSn+OCyOmzT7qdonaLU3YRT073S/ePcsbTSCXmqPrUqsD1/lCZyiTAyLaLKYaMtiD2mV4h23wRmw==",
+  "files": 543,
+  "buildDigest": "4f02cb1958f76fce309027ec23fe80a9f16c9123d52e5c04c254d32604a5f35e",
+  "tests": {
+    "warden": 2655,
+    "redteam": "0 of 28 delivered, 0 of 4 field regressions",
+    "ruleset": "v25 sha256-7cAXZ4Sst+iI3CObqdzhiMBdh8B2ecyFe70gDXC1Hg8=, unchanged; 0.43.5 not on the registry yet",
+    "docVersions": "passed (--release)",
+    "wardenNote": "first clean-tree run: 1 of 2655 failed, name not captured; six further full runs in the same tree passed 2655 of 2655"
+  },
+  "momus": {
+    "status": "candidate passed",
+    "run": "20261216T060311",
+    "phase": "candidate",
+    "imageDigest": "sha256:1dfc9c116b20802873602c443a1f5ab4de779d014994b557566eefc1d5cf204c",
+    "builtFrom": "histor-histor:01413-20261214 = sha256:46b56476df5ea460934ef4ece0ef36aa08f8b06280d981dff759bda18d24c187 (live HISTOR, MOMUS live binding)",
+    "evaluatedAt": "2026-12-16T06:03:11Z",
+    "expiresAt": "2026-12-18T03:32:12Z",
+    "result": "development 8,244 / 362, holdout 24 / 24, candidates 19: 0 missed, 0 false positives, 0 incomplete; behaviour 72 / 72; discovery complete",
+    "receipt": "https://histor.modelmarket.dev/security-quality/candidate.json",
+    "evidence": "quality/candidate-signed.json",
+    "checkEvidence": "quality/checkEvidence.log",
+    "earlierBuildSameDay": "commit f93ce378e, build ea35ae80..., tarball sha256 607a665f...: run 20261216T043308 failed on DeepSeek HTTP 402 (balance), run 20261216T053235 passed; replaced by this build, do not publish it"
+  },
+  "npm": {
+    "published": false
+  },
+  "qualityGate": "check-quality-gate.mjs --accept-candidate (check:quality:publish) accepts a signed candidate.json for the exact digest; deploy gate stays latest.json only"
+}

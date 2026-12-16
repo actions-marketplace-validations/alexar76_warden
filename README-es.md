@@ -28,9 +28,10 @@ Frente a otros cuatro escáneres de código abierto sobre los mismos servidores,
 **Después del primer escaneo, que siga vigilando.**
 
 - **Claude Code:** `/plugin marketplace add alexar76/warden` y después `/plugin install warden@warden`. Cada sesión empieza con un escaneo y se rechazan las llamadas a un servidor bloqueado. [Plugin](claude-plugin/README.md)
-- **Un repositorio:** haz commit de `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`) y la CI falla cuando un pull request añade un servidor o un servidor empieza a listar otras herramientas. [Archivo lock](#un-archivo-lock-para-las-herramientas-mcp) · [para equipos](docs/teams.md)
+- **Un repositorio:** haz commit de `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`) y la CI falla cuando un pull request añade un servidor, un servidor empieza a listar otras herramientas o cambia un archivo de un skill del agente (`.claude/skills` y carpetas similares). [Archivo lock](#un-archivo-lock-para-las-herramientas-mcp) · [para equipos](docs/teams.md)
 - **Claude Desktop, Cursor y otros clientes:** arranca cada servidor a través de `wrap`; las definiciones de herramientas modificadas esperan tu aprobación. [Envoltorio](#proteger-claude-desktop-o-cursor-con-un-envoltorio)
 - **¿Un servidor te sirve lo mismo que a todos?** `scan --histor` pregunta al registro público HISTOR por cada servidor remoto y cada servidor stdio que arranca desde npm o PyPI. Envía el endpoint o el nombre del paquete y un digest, nunca el texto de las herramientas, e informa de un conjunto que HISTOR nunca ha visto. [HISTOR en la guía de scan](docs/scan.es.md)
+- **¿Cuántos tokens cuestan estas listas de herramientas?** `npx mcp-token-cost` lee las mismas configuraciones de cliente y cuenta lo que las definiciones de herramientas ocupan de la ventana de contexto, por servidor y por herramienta. Es un paquete aparte: WARDEN no tiene dependencias y no cuenta tokens. [mcp-token-cost](https://github.com/alexar76/mcp-token-cost)
 <!-- /warden-keep -->
 
 <!-- star-line -->

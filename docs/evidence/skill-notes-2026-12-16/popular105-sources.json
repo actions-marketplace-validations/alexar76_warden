@@ -1,0 +1,37 @@
+{
+ "anthropics/skills": {
+  "branch": "main",
+  "tree": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+  "skill_md_files": 20
+ },
+ "janestreet/agent_skills": {
+  "branch": "master",
+  "tree": "45a7e47ad18b692e0df94df5619bc38b482f3d51",
+  "skill_md_files": 1
+ },
+ "addyosmani/agent-skills": {
+  "branch": "main",
+  "tree": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+  "skill_md_files": 26
+ },
+ "t3dotgg/tstack": {
+  "branch": "main",
+  "tree": "b4260d887cf22bd26617cdf86847138577d46414",
+  "skill_md_files": 10
+ },
+ "benjitaylor/skills": {
+  "branch": "main",
+  "tree": "299140fafd08df55a9c234e610c3f64af3f45531",
+  "skill_md_files": 1
+ },
+ "ibelick/skills": {
+  "branch": "main",
+  "tree": "9cbc21ecaadc099e4ba6478b051b615cbe9d066a",
+  "skill_md_files": 15
+ },
+ "EL4CTEO/blender-skills": {
+  "branch": "main",
+  "tree": "ab56338e2c785a959d99fbaf31424e3dbae301fd",
+  "skill_md_files": 32
+ }
+}

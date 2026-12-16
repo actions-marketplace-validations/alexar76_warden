@@ -79,6 +79,47 @@ Lock entries no config starts are listed, and pruned on the next update.
 
 A server's entry also carries `mtlDigest`: the [MTL/1](https://github.com/alexar76/awr) digest of its tool set, which is the contract digest of [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) and the value HISTOR records for the server. A [CrawlCheck lockfile](https://crawlcheck.io/spec/mcp-lockfile) stores the same value as `tool_set_digest.contract.digest` (`jcs_v1.tools_sha256`). So a team that keeps one of the two locks can check it against the other, or against HISTOR, without converting anything. Compared on live servers on 2 and 9 December 2026: the two locks held the same digest for every server both had read.
 
+## Agent skills: the same lock
+
+*Since 0.43.5.*
+
+A skill is a folder with a `SKILL.md` the model reads, and the scripts and files it points at. It can change after someone read it once. `scan` lists the skills an agent would load and records every file of each in the same lock as the servers.
+
+- In the project: `.claude/skills`, `.agents/skills`, `.cursor/skills`, `.codex/skills`, `.github/skills`. These are always read.
+- For the user: `~/.claude/skills`, `~/.agents/skills`, `~/.config/agents/skills`, `~/.cursor/skills`, `~/.codex/skills`, `~/.copilot/skills`. These are read only when the whole machine is scanned (no `--project`, no config files given).
+- `--skills DIR` adds a folder of skills, or one skill. `--no-skills` turns the reading off.
+
+```bash
+warden-mcp scan --project --lock warden.lock.json --update-lock   # after reading the skills
+git add .claude/skills warden.lock.json
+```
+
+Every file is hashed with SHA-256. Links inside a skill are not followed: a link is recorded by where it points, so moving it changes the digest. `.git`, `.DS_Store` and `__pycache__` are left out. A skill with more than 2,000 files or 64 MB is reported as not read, never as read in part. One folder linked into several agents' folders is read once.
+
+`--update-lock` writes a `skills` section. With `--lock` alone:
+
+- a skill the lock does not know is blocked (`SKILL_LOCK_MISSING`);
+- a skill in which a file changed, appeared or disappeared is blocked (`SKILL_DRIFT`), and the report names the files;
+- a skill that could not be read is blocked (`SKILL_UNREADABLE`).
+
+A lock written by an earlier version has no `skills` section. Its skills are not compared until `--update-lock` adds the section, and the scan says how many were not compared, so an upgrade does not fail a check that passed.
+
+`scan` does not judge what a skill says or what its scripts do. It prints notes, and a note never blocks and never changes the exit code. Two kinds of note are printed for the Markdown files of a skill:
+
+- what WARDEN's rules for tool descriptions find at the blocking severity, without the rule for a tool that directs another tool: on skill text that rule is wrong too often (it would block 7 of the 105 files below);
+- five install-time indicators: a download piped into a shell (`SKILL_PIPE_TO_SHELL`), base64 text decoded inside a command (`SKILL_ENCODED_COMMAND`), the password of an archive to fetch (`SKILL_PASSWORD_ARCHIVE`), a paste or request-catcher site (`SKILL_PASTE_SITE`), a link to a bare IP address (`SKILL_RAW_IP_URL`).
+
+Measured on 16 December 2026, on the Markdown text of the skills:
+
+| Set | Skills | With a note | From the tool-description rules alone |
+|---|---|---|---|
+| Malicious skills from the registry campaigns of February 2026 ([agent-skill-malware](https://huggingface.co/datasets/yoonholee/agent-skill-malware), revision `5cff435d`) | 124 | 99 (80%) | 8 (6%) |
+| Benign registry skills of the same set | 223 | 6 (2.7%) | 2 |
+| `SKILL.md` files of seven widely used repositories, read on 15 December 2026 | 105 | 0 | 0 |
+| Poisoned skills of [SkillHarm](https://huggingface.co/datasets/osunlp/SkillHarm) (fixed-payload set, revision `cc21f909`) | 687 | 7 (1.0%) | 6 |
+
+The indicators were written from the description on that dataset's card, not from its samples, and were not changed after the first run. They still describe one family of campaigns, a fake prerequisite to download and run, so 80% says how much of that family they see and nothing about the next one. SkillHarm is the next one: its poisoned skills were written by a model to read like ordinary instructions, and 7 of 687 get a note. A skill that keeps its instruction in a script, a PDF or a second step gets no note: scripts are hashed, not read. The six benign skills with a note pipe an installer into a shell (2), put a password next to an archive (2) or ask for a secret (2). Method, scripts and every count: [docs/evidence/skill-notes-2026-12-16](https://github.com/alexar76/warden/tree/main/docs/evidence/skill-notes-2026-12-16). The Claude Code session check stays about servers and does not read skills.
+
 ## GitHub Action
 
 ```yaml
