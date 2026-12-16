@@ -28,9 +28,10 @@ Face à quatre autres scanners open source sur les mêmes serveurs, chacun dans 
 **Après le premier scan, gardez-le en veille.**
 
 - **Claude Code :** `/plugin marketplace add alexar76/warden`, puis `/plugin install warden@warden`. Chaque session commence par un scan, et les appels vers un serveur bloqué sont refusés. [Plugin](claude-plugin/README.md)
-- **Un dépôt :** committez `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`) ; la CI échoue quand une pull request ajoute un serveur ou qu'un serveur se met à lister d'autres outils. [Fichier lock](#un-fichier-lock-pour-les-outils-mcp) · [pour les équipes](docs/teams.md)
+- **Un dépôt :** committez `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`) ; la CI échoue quand une pull request ajoute un serveur, qu'un serveur se met à lister d'autres outils ou qu'un fichier d'un skill de l'agent (`.claude/skills` et dossiers semblables) change. [Fichier lock](#un-fichier-lock-pour-les-outils-mcp) · [pour les équipes](docs/teams.md)
 - **Claude Desktop, Cursor et autres clients :** lancez chaque serveur via `wrap` ; les définitions d'outils modifiées attendent votre approbation. [Wrapper](#protéger-claude-desktop-ou-cursor-avec-un-wrapper)
 - **Un serveur vous sert-il ce qu’il sert à tout le monde ?** `scan --histor` interroge le journal public HISTOR sur chaque serveur distant et chaque serveur stdio lancé depuis npm ou PyPI. Il envoie l’endpoint ou le nom du paquet et un condensé, jamais le texte des outils, et signale un ensemble qu’HISTOR n’a jamais vu. [HISTOR dans le guide de scan](docs/scan.fr.md)
+- **Combien de tokens coûtent ces listes d'outils ?** `npx mcp-token-cost` lit les mêmes configurations de client et compte ce que les définitions d'outils prennent sur la fenêtre de contexte, par serveur et par outil. C'est un paquet distinct : WARDEN n'a aucune dépendance et ne compte pas de tokens. [mcp-token-cost](https://github.com/alexar76/mcp-token-cost)
 <!-- /warden-keep -->
 
 <!-- star-line -->

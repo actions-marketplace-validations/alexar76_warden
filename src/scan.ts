@@ -16,6 +16,7 @@ import { hintContradictionFindings } from './hint-claims.js';
 import { inspectTools, ClassifierError, type ClassifierOptions, type ClassifierInspection } from './classifier.js';
 import { LockStore, readLock, writeLock, lockEntryFor, diffTools, LOCK_VERSION, type LockEntry, type LockFile, type ToolChange } from './scan-lock.js';
 import { loadApproverKey, readApprovers, verifyPinApproval, type ApproverSigner } from './approver.js';
+import { readSkills, applySkillLock, type ScanSkillResult, type SkillRoot } from './scan-skills.js';
 import type { PinStore, Severity, ToolDef, WardenFinding, WardenPolicy, WardenVerdict, RulesetRef } from './types.js';
 
 export const SEVERITIES: Severity[] = ['info', 'low', 'medium', 'high', 'critical'];
@@ -49,6 +50,10 @@ export interface ScanOptions {
   jsonFile?: string;
   failOnError: boolean;
   color: boolean;
+  /** Also list and hash agent skills (scan-skills.ts). The CLI turns it on; `--no-skills` turns it off. */
+  skills?: boolean;
+  /** `--skills DIR`: more folders that hold skills. */
+  skillDirs?: string[];
 }
 
 export type ServerStatus = 'scanned' | 'launch-only' | 'blocked-at-launch' | 'error' | 'skipped';
@@ -114,7 +119,11 @@ export interface ScanReport {
   launch: boolean;
   sources: Array<{ path: string; client: ClientKind; scope: 'user' | 'project'; servers: number; error?: string }>;
   servers: ScanServerResult[];
-  lock?: { path: string; stale: string[]; written: boolean };
+  lock?: { path: string; stale: string[]; written: boolean; staleSkills?: string[]; skillsNotInLock?: number };
+  /** Agent skills found next to the servers: files hashed and compared with the lock; text findings are notes only. */
+  skills?: ScanSkillResult[];
+  skillRoots?: Array<SkillRoot & { skills: number; error?: string }>;
+  skillSummary?: { skills: number; read: number; blocked: number; errors: number; notes: number };
   /**
    * Per client: private data, outside text and an outbound channel among the servers it starts
    * (toxic-flow.ts). Advisory: a flow never blocks and never changes the exit code.
@@ -135,14 +144,17 @@ export interface ScanReport {
 export const SCAN_USAGE = `Usage: warden-mcp scan [CONFIG...] [options]
 
 Reads MCP client configs, connects to every server they start, and vets the
-tool definitions before a model sees them. Exit 0 = nothing blocked,
-1 = a server was blocked (or, with --fail-on-error, could not be checked),
-2 = usage or config error.
+tool definitions before a model sees them. Also lists the agent skills next to
+them (folders with a SKILL.md), hashes their files and compares them with the lock.
+Exit 0 = nothing blocked, 1 = a server or a skill was blocked (or, with
+--fail-on-error, could not be checked), 2 = usage or config error.
 
 Where to look (default: every known client file that exists)
   CONFIG...              client config files (.mcp.json, claude_desktop_config.json, mcp.json …)
   --project              only project files in --cwd (.mcp.json, .cursor/mcp.json, .vscode/mcp.json)
   --client NAME          only this client: ${CLIENT_KINDS.join(', ')} (repeatable)
+  --skills DIR           also read agent skills in DIR (repeatable); the known skill folders are read anyway
+  --no-skills            do not read agent skills (.claude/skills, .agents/skills, .cursor/skills, …)
   --cwd DIR              project directory (default: current directory)
 
 How to connect
@@ -155,7 +167,9 @@ Verdicts
   --fail-on SEVERITY     block at this severity: info|low|medium|high|critical (default high)
   --policy FILE          strict JSON policy, as for wrap
   --require-approval     require an explicit operator pin/lock covering every field and identity
-  --lock FILE            compare with reviewed definitions; a server missing from the lock is blocked
+  --lock FILE            compare with reviewed definitions; a server missing from the lock is blocked.
+                         Skills are compared once the lock has a skills section (--update-lock adds it):
+                         a changed, added or unreviewed skill file is blocked
   --update-lock          write what the servers advertise now into --lock (refuses blocked servers)
   --approvers FILE       admit only pins/lock entries signed by a listed approver (implies --require-approval)
   --approver-key FILE --as NAME
@@ -188,7 +202,7 @@ export async function parseScanArgs(argv: string[], env: NodeJS.ProcessEnv = pro
   const opts: ScanOptions = {
     configs: [], project: false, cwd: process.cwd(), launch: true, publicOnly: false, timeoutMs: 30_000, concurrency: 4,
     policy: asPolicy(undefined), updateLock: false, stateDir: defaultStateDir(), histor: false, historUrl: DEFAULT_HISTOR_URL,
-    format: 'table', failOnError: false, color: !!process.stdout.isTTY && !env.NO_COLOR,
+    format: 'table', failOnError: false, color: !!process.stdout.isTTY && !env.NO_COLOR, skills: true, skillDirs: [],
   };
   let failOn: Severity | undefined, policyFile: string | undefined;
   let requireApproval = false;
@@ -213,6 +227,8 @@ export async function parseScanArgs(argv: string[], env: NodeJS.ProcessEnv = pro
       }
       case '--cwd': opts.cwd = resolve(value(arg)); break;
       case '--no-launch': opts.launch = false; break;
+      case '--skills': opts.skillDirs!.push(value(arg)); break;
+      case '--no-skills': opts.skills = false; break;
       case '--public-only': opts.publicOnly = true; break;
       case '--timeout': {
         const n = Number(value(arg));
@@ -260,6 +276,7 @@ export async function parseScanArgs(argv: string[], env: NodeJS.ProcessEnv = pro
   if (opts.updateLock && !opts.lock) throw new Error('--update-lock needs --lock FILE');
   if (opts.updateLock && !opts.launch) throw new Error('--update-lock needs the tool definitions, so it cannot be combined with --no-launch');
   if (opts.project && opts.configs.length) throw new Error('--project and explicit CONFIG files are alternatives');
+  if (!opts.skills && opts.skillDirs!.length) throw new Error('--skills DIR and --no-skills are alternatives');
   if (policyFile) {
     // Same strict reading as `wrap --policy`: a typo must stop the run, not silently relax it.
     const raw = JSON.parse(await readFile(policyFile, 'utf8'));
@@ -494,10 +511,12 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
   if (opts.project) {
     const files = ['.mcp.json', join('.cursor', 'mcp.json'), join('.vscode', 'mcp.json')].map(f => join(opts.cwd, f));
     const { existsSync } = await import('node:fs');
-    results = await discoverServers(files.filter(f => existsSync(f)), d);
+    // With no project file there is nothing to read: an empty list would make discoverServers fall back to
+    // every known client file, and --project would start the servers of the user's own configs.
+    const present = files.filter(f => existsSync(f));
+    results = present.length ? await discoverServers(present, d) : [];
     // An explicit file list makes guessClient decide; mark scope honestly.
     for (const r of results) { r.source.scope = 'project'; for (const s of r.servers) s.scope = 'project'; }
-    if (!results.length) results = [];
   } else {
     results = await discoverServers(opts.configs.length ? opts.configs : undefined, d, opts.clients);
   }
@@ -698,6 +717,10 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
       serverInfo: fetched.serverInfo, mtlDigest, mtlError, histor, classifier, lock, tools: fetched.tools };
   });
 
+  // Agent skills: project folders always, user folders only when the whole machine is scanned.
+  const skillScan = opts.skills ? await readSkills({ d, policy: opts.policy, projectOnly: opts.project || opts.configs.length > 0, agents: opts.clients, extra: opts.skillDirs ?? [] }) : undefined;
+  const skillLock = skillScan && opts.lock ? applySkillLock(skillScan.skills, lockFile?.skills, opts.updateLock, now) : undefined;
+
   let lockSummary: ScanReport['lock'];
   if (opts.lock && lockStore) {
     const ids = new Set(servers.filter(s => s.status !== 'skipped').map(s => s.id));
@@ -729,10 +752,14 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
         s.allow = !s.findings.some(f => blocking(f, opts.policy));
         if (s.allow) { s.decidedBy = undefined; s.blockedTools = fresh.blockedTools; s.allowedTools = fresh.allowedTools; }
       }
-      await writeLock(opts.lock, { lockfileVersion: LOCK_VERSION, generatedBy: `@aimarket/warden ${version}`, ruleset: staticScanRulesetRef(), servers: next });
+      // With --no-skills the section a previous run wrote is kept as it is, never dropped.
+      const skillsNext = skillLock?.next ?? lockFile?.skills;
+      await writeLock(opts.lock, { lockfileVersion: LOCK_VERSION, generatedBy: `@aimarket/warden ${version}`, ruleset: staticScanRulesetRef(), servers: next, ...(skillsNext ? { skills: skillsNext } : {}) });
       written = true;
     }
-    lockSummary = { path: opts.lock, stale: opts.updateLock ? [] : stale, written };
+    const unlocked = skillLock && !skillLock.enforced && !written ? skillScan!.skills.length : 0;
+    lockSummary = { path: opts.lock, stale: opts.updateLock ? [] : stale, written,
+      ...(skillLock && !opts.updateLock && skillLock.stale.length ? { staleSkills: skillLock.stale } : {}), ...(unlocked ? { skillsNotInLock: unlocked } : {}) };
   }
 
   const summary = {
@@ -751,6 +778,9 @@ export async function runScan(opts: ScanOptions, deps: ScanDeps = {}): Promise<S
     flows: toxicFlows(servers.filter(s => s.status === 'scanned' && s.allow === true).map(s => ({ client: s.client, key: s.key, tools: s.tools?.filter(t => s.allowedTools.includes(t.name)), capabilities: s.tools ? boundCapabilities(serverRef(s, all), s.tools, opts.policy.capabilityBindings) : undefined }))),
     ...historWatchUrl(opts, servers),
     ...historAvailable(opts, all),
+    ...(skillScan ? { skills: skillScan.skills, skillRoots: skillScan.roots, skillSummary: {
+      skills: skillScan.skills.length, read: skillScan.skills.filter(s => s.status === 'read').length, blocked: skillScan.skills.filter(s => s.allow === false).length,
+      errors: skillScan.skills.filter(s => s.status === 'error').length, notes: skillScan.skills.reduce((n, s) => n + s.findings.filter(f => f.advisory).length, 0) } } : {}),
     summary,
   };
 }
@@ -762,7 +792,7 @@ function serverRef(s: ScanServerResult, all: ConfiguredServer[]) {
 
 export function exitCode(report: ScanReport, opts: Pick<ScanOptions, 'failOnError'> & { updateLock?: boolean }): number {
   if (opts.updateLock && !report.lock?.written) return 1;
-  if (report.summary.blocked > 0) return 1;
-  if (opts.failOnError && (report.summary.errors > 0 || report.sources.some(s => s.error))) return 1;
+  if (report.summary.blocked > 0 || (report.skillSummary?.blocked ?? 0) > 0) return 1;
+  if (opts.failOnError && (report.summary.errors > 0 || report.sources.some(s => s.error) || (report.skillSummary?.errors ?? 0) > 0 || report.skillRoots?.some(r => r.error))) return 1;
   return 0;
 }

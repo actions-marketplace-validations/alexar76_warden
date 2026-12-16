@@ -6,6 +6,7 @@ import { pinToolsHash, serverIdentityHash } from './pinning.js';
 import { hintMoves, hintsMovedAlone, type HintMove } from './review-diff.js';
 import { displaySafe } from './sanitize.js';
 import { signPin, validApprovalShape, type ApproverSigner } from './approver.js';
+import { validSkillEntry, type SkillLockEntry } from './scan-skills.js';
 import type { McpServerRef, PinStore, PinnedServer, RulesetRef, ToolDef } from './types.js';
 
 /**
@@ -33,6 +34,11 @@ export interface LockFile {
   generatedBy: string;
   ruleset: RulesetRef;
   servers: Record<string, LockEntry>;
+  /**
+   * Reviewed agent skills (scan-skills.ts). Absent in a lock written before skills were read:
+   * then no skill is compared, and `--update-lock` adds the section.
+   */
+  skills?: Record<string, SkillLockEntry>;
 }
 
 export class LockStore implements PinStore {
@@ -64,6 +70,12 @@ export async function readLock(path: string): Promise<LockFile | undefined> {
   }
   for (const [id, entry] of Object.entries(lock.servers)) {
     if (!validEntry(id, entry)) throw new Error(`${path}: entry ${displaySafe(JSON.stringify(id), 140)} is malformed; refusing to read the lock as partly empty`);
+  }
+  if (lock.skills !== undefined) {
+    if (!lock.skills || typeof lock.skills !== 'object' || Array.isArray(lock.skills)) throw new Error(`${path}: "skills" is not an object; refusing to read the lock as partly empty`);
+    for (const [id, entry] of Object.entries(lock.skills)) {
+      if (!validSkillEntry(id, entry)) throw new Error(`${path}: skill entry ${displaySafe(JSON.stringify(id), 140)} is malformed; refusing to read the lock as partly empty`);
+    }
   }
   return lock;
 }

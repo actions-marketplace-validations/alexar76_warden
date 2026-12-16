@@ -79,6 +79,47 @@ Las entradas del lock que ninguna configuración inicia se listan y se eliminan 
 
 La entrada de un servidor lleva además `mtlDigest`: el digest [MTL/1](https://github.com/alexar76/awr) de su conjunto de herramientas, que es el digest de contrato de [mcp-tool-set-digest/1](https://github.com/alexar76/mcp-tool-set-digest) y el valor que HISTOR registra para el servidor. Un [lockfile de CrawlCheck](https://crawlcheck.io/spec/mcp-lockfile) guarda el mismo valor como `tool_set_digest.contract.digest` (`jcs_v1.tools_sha256`). Así, un equipo que mantiene uno de los dos locks puede comprobarlo contra el otro, o contra HISTOR, sin convertir nada. Comparado con servidores en producción el 2 y el 9 de diciembre de 2026: los dos locks tenían el mismo digest para cada servidor que ambos habían leído.
 
+## Skills del agente: el mismo archivo lock
+
+*Desde 0.43.5.*
+
+Un skill es una carpeta con un `SKILL.md` que lee el modelo, y los scripts y archivos a los que apunta. Puede cambiar después de que alguien lo leyó una vez. `scan` enumera los skills que cargaría un agente y registra cada archivo de cada uno en el mismo lock que los servidores.
+
+- En el proyecto: `.claude/skills`, `.agents/skills`, `.cursor/skills`, `.codex/skills`, `.github/skills`. Estas carpetas se leen siempre.
+- Del usuario: `~/.claude/skills`, `~/.agents/skills`, `~/.config/agents/skills`, `~/.cursor/skills`, `~/.codex/skills`, `~/.copilot/skills`. Se leen solo cuando se escanea toda la máquina (sin `--project` y sin archivos de configuración indicados).
+- `--skills DIR` añade una carpeta de skills, o un solo skill. `--no-skills` desactiva la lectura.
+
+```bash
+warden-mcp scan --project --lock warden.lock.json --update-lock   # después de leer los skills
+git add .claude/skills warden.lock.json
+```
+
+De cada archivo se calcula el SHA-256. Los enlaces dentro de un skill no se siguen: un enlace se registra por el lugar al que apunta, así que moverlo cambia el digest. `.git`, `.DS_Store` y `__pycache__` quedan fuera. Un skill con más de 2.000 archivos o 64 MB se informa como no leído, nunca como leído en parte. Una carpeta enlazada en las carpetas de varios agentes se lee una vez.
+
+`--update-lock` escribe una sección `skills`. Solo con `--lock`:
+
+- un skill que el lock no conoce se bloquea (`SKILL_LOCK_MISSING`);
+- un skill en el que un archivo cambió, apareció o desapareció se bloquea (`SKILL_DRIFT`), y el informe nombra los archivos;
+- un skill que no se pudo leer se bloquea (`SKILL_UNREADABLE`).
+
+Un lock escrito por una versión anterior no tiene sección `skills`. Sus skills no se comparan hasta que `--update-lock` añade la sección, y el escaneo dice cuántos no se compararon; así una actualización no hace fallar una comprobación que pasaba.
+
+`scan` no juzga lo que dice un skill ni lo que hacen sus scripts. Imprime notas, y una nota nunca bloquea ni cambia el código de salida. Para los archivos Markdown de un skill se imprimen dos tipos de nota:
+
+- lo que las reglas de WARDEN para descripciones de herramientas encuentran con severidad bloqueante, sin la regla de una herramienta que dirige a otra: en el texto de los skills esa regla se equivoca demasiado (bloquearía 7 de los 105 archivos de abajo);
+- cinco indicadores de instalación: una descarga canalizada a un shell (`SKILL_PIPE_TO_SHELL`), texto base64 decodificado dentro de un comando (`SKILL_ENCODED_COMMAND`), la contraseña de un archivo comprimido que hay que descargar (`SKILL_PASSWORD_ARCHIVE`), un sitio de pegado o de captura de peticiones (`SKILL_PASTE_SITE`), un enlace a una dirección IP sin nombre (`SKILL_RAW_IP_URL`).
+
+Medido el 16 de diciembre de 2026, sobre el texto Markdown de los skills:
+
+| Conjunto | Skills | Con nota | Solo por las reglas de descripciones de herramientas |
+|---|---|---|---|
+| Skills maliciosos de las campañas en el registro de febrero de 2026 ([agent-skill-malware](https://huggingface.co/datasets/yoonholee/agent-skill-malware), revisión `5cff435d`) | 124 | 99 (80 %) | 8 (6 %) |
+| Skills benignos del registro, mismo conjunto | 223 | 6 (2,7 %) | 2 |
+| Archivos `SKILL.md` de siete repositorios muy usados, leídos el 15 de diciembre de 2026 | 105 | 0 | 0 |
+| Skills envenenados de [SkillHarm](https://huggingface.co/datasets/osunlp/SkillHarm) (conjunto de carga fija, revisión `cc21f909`) | 687 | 7 (1,0 %) | 6 |
+
+Los indicadores se escribieron a partir de la descripción de la ficha de ese conjunto de datos, no de sus muestras, y no se cambiaron después de la primera ejecución. Aun así describen una sola familia de campañas, un falso requisito previo que hay que descargar y ejecutar, de modo que el 80 % dice cuánto de esa familia ven y nada sobre la siguiente. SkillHarm es la siguiente: sus skills envenenados fueron escritos por un modelo para leerse como instrucciones corrientes, y 7 de 687 reciben una nota. Un skill que guarda su instrucción en un script, un PDF o un segundo paso no recibe nota: de los scripts se calcula el hash, no se leen. Los seis skills benignos con nota canalizan un instalador a un shell (2), ponen una contraseña junto a un archivo comprimido (2) o piden un secreto (2). Método, scripts y todos los recuentos: [docs/evidence/skill-notes-2026-12-16](https://github.com/alexar76/warden/tree/main/docs/evidence/skill-notes-2026-12-16). La comprobación de sesión de Claude Code sigue tratando de servidores y no lee skills.
+
 ## GitHub Action
 
 ```yaml

@@ -113,7 +113,8 @@ export async function sessionStart(input: Record<string, unknown>, env: NodeJS.P
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
   if (!sessionId) throw new Error('hook input has no session_id');
   const stateDir = env.WARDEN_STATE_DIR || defaultStateDir();
-  const args = ['--client', 'claude-code', '--cwd', cwd, '--timeout', env.WARDEN_HOOK_TIMEOUT_MS || '20000', '--state-dir', stateDir, '--no-color'];
+  // The session check is about servers; skills are read by `scan` itself (the verdict file has no place for them).
+  const args = ['--client', 'claude-code', '--cwd', cwd, '--timeout', env.WARDEN_HOOK_TIMEOUT_MS || '20000', '--state-dir', stateDir, '--no-color', '--no-skills'];
   if (env.WARDEN_HOOK_NO_LAUNCH === '1') args.push('--no-launch');
   if (existsSync(join(cwd, 'warden.lock.json'))) args.push('--lock', join(cwd, 'warden.lock.json'));
   // Opt-in meaning-based check, configured the same way as for `scan` (key from WARDEN_CLASSIFIER_API_KEY).

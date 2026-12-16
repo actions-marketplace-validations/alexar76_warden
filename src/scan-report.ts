@@ -39,6 +39,15 @@ export const CODE_TEXT: Record<string, string> = {
   TOOL_DEF_CROSS_TOOL: "A tool's description directs how another tool is called",
   HISTOR_OLDER_TOOLSET: 'This server served a tool set HISTOR saw earlier, not the current one',
   GATE_ERROR: 'A WARDEN gate failed to complete',
+  SKILL_DRIFT: 'An agent skill changed since it was reviewed',
+  SKILL_LOCK_MISSING: 'Agent skill is not in the reviewed lock file',
+  SKILL_UNREADABLE: 'Agent skill could not be read, so it was not compared with the lock',
+  SKILL_SYMLINK: 'A link inside an agent skill',
+  SKILL_PIPE_TO_SHELL: 'An agent skill pipes a download into a shell',
+  SKILL_ENCODED_COMMAND: 'An agent skill decodes base64 text inside a command',
+  SKILL_PASSWORD_ARCHIVE: 'An agent skill gives the password of an archive to fetch',
+  SKILL_PASTE_SITE: 'An agent skill points at a paste or request-catcher site',
+  SKILL_RAW_IP_URL: 'An agent skill links to a bare IP address',
 };
 
 function codeText(code: string): string {
@@ -47,7 +56,8 @@ function codeText(code: string): string {
 
 /** JSON report without the raw tool definitions (they are in the lock when they matter). */
 export function toJson(report: ScanReport): string {
-  return JSON.stringify({ ...report, servers: report.servers.map(({ tools: _tools, ...rest }) => rest) }, null, 2);
+  return JSON.stringify({ ...report, servers: report.servers.map(({ tools: _tools, ...rest }) => rest),
+    ...(report.skills ? { skills: report.skills.map(({ files: _files, ...rest }) => rest) } : {}) }, null, 2);
 }
 
 function displayPath(path: string, cwd: string): string {
@@ -105,14 +115,40 @@ export function toTable(report: ScanReport, cwd: string, color: boolean): string
     lines.push('');
     lines.push(`  ${c('33;1', '⚠ toxic flow')}  ${flowSentence(f, t => `${displaySafe(t.server, 28)}.${displaySafe(t.tool, 40)}`)}`);
   }
+  const skills = report.skills ?? [];
+  if (skills.length || report.skillRoots?.some(r => r.error)) {
+    lines.push('');
+    for (const r of report.skillRoots ?? []) lines.push(`  ${r.error ? c('31', 'unreadable') : 'read'} ${displayPath(r.path, cwd)} (${r.agent} skills, ${r.skills})${r.error ? ': ' + displaySafe(r.error, 200) : ''}`);
+    const sw = Math.min(28, Math.max(6, ...skills.map(s => displaySafe(s.name, 28).length)));
+    for (const s of skills) {
+      const mark = s.allow === false ? c('31;1', '✗ BLOCK ') : s.status === 'error' ? c('33', '! error ') : s.lock?.state === 'updated' ? c('32', '✓ locked') : s.lock ? c('32', '✓ same  ') : c('36', '· read  ');
+      const parts: string[] = [];
+      if (s.status === 'error') parts.push(displaySafe(s.error ?? '', 200));
+      else parts.push(`${s.fileCount} file${s.fileCount === 1 ? '' : 's'}`, displaySafe(s.digest ?? '', 80).slice(0, 19) + '…');
+      const hard = [...new Set(s.findings.filter(f => !f.advisory).map(f => displaySafe(f.code, 60)))];
+      if (hard.length) parts.push(hard.join(' '));
+      if (s.lock?.changes?.length) parts.push(s.lock.changes.slice(0, 3).map(ch => `${displaySafe(ch.file, 60)} ${ch.kind}`).join(', ') + (s.lock.changes.length > 3 ? ` +${s.lock.changes.length - 3} more` : ''));
+      if (s.lock) parts.push(`lock: ${s.lock.state}`);
+      lines.push(`  ${mark}  ${displaySafe(s.name, 28).padEnd(sw)}  ${c('2', 'skill'.padEnd(14))} ${parts.join(' · ')}`);
+    }
+    for (const s of skills) for (const f of s.findings.filter(f => f.advisory && f.code !== 'SKILL_SYMLINK').slice(0, 5)) {
+      lines.push('');
+      lines.push(`  ${c('33;1', '⚠ skill text')}  ${displaySafe(s.name, 28)}: ${displaySafe(f.message, 400)} A note, not a verdict: read the file.`);
+    }
+  }
   const m = report.summary;
   lines.push('');
   lines.push(`${m.servers} server${m.servers === 1 ? '' : 's'}: ${m.allowed} allowed, ${m.blocked} blocked, ${m.errors} not checked, ${m.skipped} skipped${m.launchOnly ? `, ${m.launchOnly} not started` : ''}.`);
+  const k = report.skillSummary;
+  if (k?.skills) lines.push(`${k.skills} skill${k.skills === 1 ? '' : 's'}: ${k.read} read, ${k.blocked} blocked, ${k.errors} not read${k.notes ? `, ${k.notes} note${k.notes === 1 ? '' : 's'}` : ''}.`
+    + (report.lock ? '' : ' Their files are hashed, not judged; to be told when one changes: warden-mcp scan --lock warden.lock.json --update-lock.'));
   if (report.lock) {
     if (report.lock.written) lines.push(`Lock written: ${displayPath(report.lock.path, cwd)}. Commit it; the diff is the review.`);
     if (report.lock.stale.length) lines.push(`In the lock but not in any config: ${report.lock.stale.map(id => displaySafe(id, 60)).join(', ')}`);
+    if (report.lock.staleSkills?.length) lines.push(`Skills in the lock but not on disk: ${report.lock.staleSkills.map(id => displaySafe(id, 80)).join(', ')}`);
+    if (report.lock.skillsNotInLock) lines.push(`The lock has no skills section, so ${report.lock.skillsNotInLock} skill${report.lock.skillsNotInLock === 1 ? ' was' : 's were'} not compared. Read them, then run --update-lock to add them.`);
   }
-  if (m.blocked) lines.push(`Details: warden-mcp scan --json, or --markdown FILE. To review a changed server: warden-mcp scan --lock warden.lock.json --update-lock.`);
+  if (m.blocked || k?.blocked) lines.push(`Details: warden-mcp scan --json, or --markdown FILE. To review a changed server${k?.blocked ? ' or skill' : ''}: warden-mcp scan --lock warden.lock.json --update-lock.`);
   if (report.historWatch) lines.push(`Follow changes to these servers in any feed reader: ${displaySafe(report.historWatch, 2000)}`);
   if (report.historAvailable) lines.push(historHint(report.historAvailable));
   return lines.join('\n');
@@ -159,6 +195,22 @@ export function toSarif(report: ScanReport, cwd: string): object {
         locations: [{ physicalLocation: { artifactLocation: artifactUri(s.source, cwd), region: { startLine: lineOf(s.source, s.key) } } }],
         partialFingerprints: { 'wardenFinding/v1': fingerprint },
         properties: { server: displaySafe(s.key, 200), client: s.client, gate: f.gate, severity: f.severity, ...(f.tool ? { tool: displaySafe(f.tool, 200) } : {}) },
+      });
+    }
+  }
+  for (const s of report.skills ?? []) {
+    for (const f of s.findings) {
+      if (f.advisory) continue;
+      const known = rules.get(f.code);
+      if (!known || SEVERITY_ORDER.indexOf(f.severity) > SEVERITY_ORDER.indexOf(known.severity)) rules.set(f.code, { severity: f.severity });
+      const fingerprint = createHash('sha256').update(['skill', s.id, f.code, f.message].join('\u0000')).digest('hex');
+      results.push({
+        ruleId: f.code,
+        level: LEVEL[f.severity],
+        message: { text: displaySafe(f.message, 1500) },
+        locations: [{ physicalLocation: { artifactLocation: artifactUri(s.path, cwd), region: { startLine: 1 } } }],
+        partialFingerprints: { 'wardenFinding/v1': fingerprint },
+        properties: { skill: displaySafe(s.id, 200), agent: s.agent, gate: f.gate, severity: f.severity },
       });
     }
   }
@@ -233,7 +285,8 @@ export function toMarkdown(report: ScanReport, cwd: string): string {
   out.push('');
   out.push(`${m.blocked ? '❌' : '✅'} **${m.blocked} blocked**, ${m.allowed} allowed, ${m.errors} not checked, ${m.skipped} skipped${m.launchOnly ? `, ${m.launchOnly} not started` : ''} · ruleset ${mdCode(report.ruleset.version)} · ${malwareListLabel(report.malwareList)} · block at ${mdCode(report.policy.blockAtSeverity)}`);
   out.push('');
-  if (!report.servers.length) { out.push('No MCP servers found in the scanned config files.'); return out.join('\n') + '\n'; }
+  if (!report.servers.length && !report.skills?.length) { out.push('No MCP servers found in the scanned config files.'); return out.join('\n') + '\n'; }
+  if (!report.servers.length) out.push('No MCP servers found in the scanned config files.');
   out.push('| | Server | Config | Tools | Findings | Lock |');
   out.push('|---|---|---|---|---|---|');
   for (const s of report.servers) {
@@ -278,6 +331,38 @@ export function toMarkdown(report: ScanReport, cwd: string): string {
   if (report.lock?.stale.length) {
     out.push('');
     out.push(`In the lock but no longer in any config: ${report.lock.stale.map(id => mdCode(id, 60)).join(', ')}`);
+  }
+  if (report.skills?.length) {
+    const k = report.skillSummary!;
+    out.push('');
+    out.push(`### Agent skills`);
+    out.push('');
+    out.push(`${k.blocked ? '❌' : '✅'} **${k.blocked} blocked**, ${k.read} read, ${k.errors} not read. Files are hashed and compared with the lock; what a skill says is not judged.`);
+    out.push('');
+    out.push('| | Skill | Files | Digest | Lock |');
+    out.push('|---|---|---|---|---|');
+    for (const s of report.skills) {
+      const mark = s.allow === false ? '❌' : s.status === 'error' ? '⚠️' : '✅';
+      out.push(`| ${mark} | ${mdCode(s.id, 80)} | ${s.status === 'error' ? `not read: ${mdCode(s.error ?? '', 100)}` : s.fileCount} | ${s.digest ? mdCode(s.digest.slice(0, 19) + '…') : '—'} | ${s.lock ? mdCode(s.lock.state) : '—'} |`);
+    }
+    for (const s of report.skills.filter(x => x.lock?.changes?.length)) {
+      out.push('');
+      out.push(`<details${s.allow === false ? ' open' : ''}><summary>Changed skill files: ${mdCode(s.id, 80)} (${s.lock!.changes!.length})</summary>`);
+      out.push('');
+      out.push(mdBlock(s.lock!.changes!.slice(0, 200).map(ch => `${ch.kind === 'added' ? '+' : ch.kind === 'removed' ? '-' : '~'} ${displaySafe(ch.file, 300)}`).join('\n'), 'diff'));
+      out.push('');
+      out.push('</details>');
+    }
+    const textNotes = report.skills.flatMap(s => s.findings.filter(f => f.advisory && f.code !== 'SKILL_SYMLINK').map(f => [s, f] as const));
+    if (textNotes.length) {
+      out.push('');
+      out.push(`⚠️ **Skill text worth reading** (notes from the tool-description rules; they never block):`);
+      out.push('');
+      for (const [s, f] of textNotes.slice(0, 40)) out.push(`- ${mdCode(s.id, 80)}: ${mdCode(f.message, 400)}`);
+      if (textNotes.length > 40) out.push(`- … ${textNotes.length - 40} more in --json`);
+    }
+    if (report.lock?.staleSkills?.length) { out.push(''); out.push(`Skills in the lock but not on disk: ${report.lock.staleSkills.map(id => mdCode(id, 80)).join(', ')}`); }
+    if (report.lock?.skillsNotInLock) { out.push(''); out.push(`The lock has no skills section, so ${report.lock.skillsNotInLock} skill(s) were not compared. Run \`scan --lock … --update-lock\` to add them.`); }
   }
   const notes = hintNotes(report);
   if (notes.length) {

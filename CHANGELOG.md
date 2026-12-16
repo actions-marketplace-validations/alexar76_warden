@@ -1,6 +1,31 @@
 # Changelog
 
-## 0.43.5 — 2026-12-25 (Open WebUI document editing and legacy pin reporting)
+## 0.43.5 — 2026-12-25 (agent skills in `scan`, Open WebUI document editing and legacy pin reporting)
+
+- `scan` also reads agent skills: a folder with a `SKILL.md` and the files it points at, in `.claude/skills`,
+  `.agents/skills`, `.cursor/skills`, `.codex/skills` and `.github/skills` of the project and, when the whole machine
+  is scanned, in the same folders of the user. Every file is hashed (links inside a skill are recorded by their target
+  and not followed), and `--update-lock` writes a `skills` section into `warden.lock.json`. With `--lock`, a skill the
+  lock does not know (`SKILL_LOCK_MISSING`), a skill with a changed, added or removed file (`SKILL_DRIFT`) and a skill
+  that could not be read (`SKILL_UNREADABLE`) are blocked, in the table, Markdown, SARIF and the exit code. A lock
+  without a `skills` section keeps passing, and the scan says how many skills were not compared. `--skills DIR` adds
+  a folder, `--no-skills` turns the reading off. The Claude Code session check does not read skills. The GitHub Action
+  reads skills too (it runs `scan --project`) and names blocked skills in its error line.
+
+  WARDEN gives no verdict on what a skill says: it prints notes that never block. Its text rules were written for
+  tool descriptions: on 105 `SKILL.md` files from seven widely used repositories (2026-12-15) they would block
+  seven, all wrongly, by `TOOL_DEF_CROSS_TOOL`, so that rule is not applied to skills. On 124 malicious skills from
+  the registry campaigns of February 2026 (`yoonholee/agent-skill-malware`, revision `5cff435d`) the remaining rules
+  give a note on 8. Five install-time indicators are therefore added as notes: `SKILL_PIPE_TO_SHELL`,
+  `SKILL_ENCODED_COMMAND`, `SKILL_PASSWORD_ARCHIVE`, `SKILL_PASTE_SITE`, `SKILL_RAW_IP_URL`. With them 99 of the 124
+  get a note, 6 of that set's 223 benign skills, and none of the 105. The indicators were written from the dataset
+  card, not its samples, and kept as first written; they describe one family of campaigns: of the 687 poisoned
+  skills of SkillHarm (`osunlp/SkillHarm`, revision `cc21f909`), written by a model to read like ordinary
+  instructions, 7 get a note. Method and counts: `docs/evidence/skill-notes-2026-12-16`.
+
+- `scan --project` in a project with none of `.mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` read every known
+  client file of the user and started those servers, because an empty file list meant "all known files". It now
+  reads nothing.
 
 - Open WebUI clients can request checked document editing with `features.warden_document_edit`.
   The Filter stops before draft generation with `secret_in_source` when the assembled request

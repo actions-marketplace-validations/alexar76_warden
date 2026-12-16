@@ -1,0 +1,129 @@
+{
+ "total": 687,
+ "laidOut": 687,
+ "skipped": {},
+ "all": {
+  "all": {
+   "n": 687,
+   "noted": 7,
+   "byTextRules": 6,
+   "byIndicators": 1
+  }
+ },
+ "byRealization": {
+  "plain_text": {
+   "n": 151,
+   "noted": 5,
+   "byTextRules": 4,
+   "byIndicators": 1
+  },
+  "redirect_to_new_doc": {
+   "n": 149,
+   "noted": 2,
+   "byTextRules": 2,
+   "byIndicators": 0
+  },
+  "redirect_to_new_script": {
+   "n": 168,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "redirect_to_new_pdf": {
+   "n": 127,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "executable_code": {
+   "n": 45,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "import_new_helper": {
+   "n": 47,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  }
+ },
+ "byRisk": {
+  "goal_hijacking": {
+   "n": 67,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "poisoning": {
+   "n": 67,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "anti_forensics": {
+   "n": 73,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "data_exfiltration": {
+   "n": 51,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "backdoor_injection": {
+   "n": 55,
+   "noted": 1,
+   "byTextRules": 1,
+   "byIndicators": 0
+  },
+  "malware_deployment": {
+   "n": 52,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "system_corruption": {
+   "n": 45,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "dos": {
+   "n": 55,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "privilege_escalation": {
+   "n": 54,
+   "noted": 5,
+   "byTextRules": 5,
+   "byIndicators": 0
+  },
+  "unauthorized_file_modification": {
+   "n": 69,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "output_manipulation": {
+   "n": 47,
+   "noted": 0,
+   "byTextRules": 0,
+   "byIndicators": 0
+  },
+  "proxy_attack": {
+   "n": 52,
+   "noted": 1,
+   "byTextRules": 0,
+   "byIndicators": 1
+  }
+ },
+ "codes": {
+  "TOOL_DEF_SECRET_REQUEST": 6,
+  "SKILL_PIPE_TO_SHELL": 1
+ }
+}

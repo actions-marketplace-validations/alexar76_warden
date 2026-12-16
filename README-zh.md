@@ -28,9 +28,10 @@ Details: warden-mcp scan --json, or --markdown FILE. To review a changed server:
 **首次扫描之后，让它持续检查。**
 
 - **Claude Code：** `/plugin marketplace add alexar76/warden`，然后 `/plugin install warden@warden`。每个会话开始时都会扫描，对被拦截服务器的调用会被拒绝。[插件](claude-plugin/README.md)
-- **代码仓库：** 提交 `warden.lock.json`（`scan --project --lock warden.lock.json --update-lock`）；当 pull request 新增服务器，或某个服务器开始列出不同的工具时，CI 会失败。[锁文件](#mcp-工具的-lock-文件) · [团队用法](docs/teams.md)
+- **代码仓库：** 提交 `warden.lock.json`（`scan --project --lock warden.lock.json --update-lock`）；当 pull request 新增服务器、某个服务器开始列出不同的工具，或代理技能（`.claude/skills` 等文件夹）中的文件发生变化时，CI 会失败。[锁文件](#mcp-工具的-lock-文件) · [团队用法](docs/teams.md)
 - **Claude Desktop、Cursor 及其他客户端：** 通过 `wrap` 启动每个服务器；工具定义一旦变化，须经你批准。[包装器](#通过一层代理保护-claude-desktop-或-cursor)
 - **服务器给你的是否和给所有人的一样？** `scan --histor` 就每个远程服务器以及每个从 npm 或 PyPI 启动的 stdio 服务器询问公开的 HISTOR 日志。它发送端点或软件包名以及摘要，从不发送工具文本；HISTOR 从未见过的工具集会出现在报告中。[scan 指南中的 HISTOR](docs/scan.zh.md)
+- **这些工具列表要占用多少 token？** `npx mcp-token-cost` 读取相同的客户端配置，按服务器和工具统计工具定义占用上下文窗口的 token 数。它是一个独立的包：WARDEN 没有依赖，也不统计 token。[mcp-token-cost](https://github.com/alexar76/mcp-token-cost)
 <!-- /warden-keep -->
 
 <!-- star-line -->

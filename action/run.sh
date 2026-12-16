@@ -44,13 +44,17 @@ code=$?
 set -e
 
 [[ -f "$summary" && -n "${GITHUB_STEP_SUMMARY:-}" ]] && cat "$summary" >> "$GITHUB_STEP_SUMMARY"
-blocked=0; servers=0
+blocked=0; servers=0; skills_blocked=0
 if [[ -f "$report" ]]; then
+  skills_blocked="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String((r.skillSummary||{}).blocked||0))' "$report")"
   blocked="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(r.summary.blocked))' "$report")"
   servers="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(r.summary.servers))' "$report")"
 fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   { echo "blocked=$blocked"; echo "servers=$servers"; [[ -n "$sarif" && -f "$sarif" ]] && echo "sarif=$sarif" || echo "sarif="; } >> "$GITHUB_OUTPUT"
 fi
-(( code == 1 )) && echo "::error title=WARDEN::$blocked MCP server(s) blocked. See the job summary."
+if (( code == 1 )); then
+  if (( skills_blocked > 0 )); then echo "::error title=WARDEN::$blocked MCP server(s) and $skills_blocked agent skill(s) blocked. See the job summary."
+  else echo "::error title=WARDEN::$blocked MCP server(s) blocked. See the job summary."; fi
+fi
 exit "$code"

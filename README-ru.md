@@ -28,9 +28,10 @@ Details: warden-mcp scan --json, or --markdown FILE. To review a changed server:
 **После первой проверки — проверять всё время.**
 
 - **Claude Code:** `/plugin marketplace add alexar76/warden`, затем `/plugin install warden@warden`. Каждая сессия начинается с проверки, вызовы к заблокированному серверу отклоняются. [Плагин](claude-plugin/README.md)
-- **Репозиторий:** закоммитьте `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`), и CI упадёт, когда pull request добавит сервер или сервер начнёт отдавать другие инструменты. [Lock-файл](#lock-файл-для-инструментов-mcp) · [для команд](docs/teams.md)
+- **Репозиторий:** закоммитьте `warden.lock.json` (`scan --project --lock warden.lock.json --update-lock`), и CI упадёт, когда pull request добавит сервер, сервер начнёт отдавать другие инструменты или изменится файл навыка агента (`.claude/skills` и подобные папки). [Lock-файл](#lock-файл-для-инструментов-mcp) · [для команд](docs/teams.md)
 - **Claude Desktop, Cursor и другие клиенты:** запускайте каждый сервер через `wrap`; изменённые определения инструментов ждут вашего одобрения. [Обёртка](#защитить-claude-desktop-или-cursor-одной-обёрткой)
 - **Отдаёт ли сервер вам то же, что всем?** `scan --histor` спрашивает публичный журнал HISTOR о каждом удалённом сервере и о каждом stdio-сервере из npm или PyPI. Уходят адрес или имя пакета и дайджест, текст инструментов — никогда; набор, которого HISTOR не видел, попадает в отчёт. [HISTOR в руководстве по scan](docs/scan.ru.md)
+- **Сколько токенов занимают эти списки инструментов?** `npx mcp-token-cost` читает те же конфигурации клиентов и считает, сколько определения инструментов отнимают у контекстного окна, по серверам и по инструментам. Это отдельный пакет: у WARDEN нет зависимостей, и токены он не считает. [mcp-token-cost](https://github.com/alexar76/mcp-token-cost)
 <!-- /warden-keep -->
 
 <!-- star-line -->

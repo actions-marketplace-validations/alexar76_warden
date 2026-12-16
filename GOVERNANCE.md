@@ -29,9 +29,11 @@ We are looking for a second maintainer; see "Becoming a maintainer".
 
 - One published version means exactly one rule table: `STATIC_SCAN_RULESET_VERSION` and its digest.
   `npm run check:ruleset` fails when the docs and the bundled table disagree.
-- `npm publish` runs `prepublishOnly`: build, tests, the red-team suite, `check:ruleset` and `check:quality`.
+- `npm publish` runs `prepublishOnly`: build, tests, the red-team suite, `check:ruleset` and `check:quality:publish`.
 - `check:quality` accepts only release evidence signed by an independent evaluator (the MOMUS release gate) for this
   exact build digest, under the policy `zero-regressions-v1`, at most 48 hours old. A pull-request runner cannot sign it.
+  Publishing also accepts the signed candidate receipt (`candidate.json`) for that exact digest, because a build is
+  published before HISTOR runs it live; the HISTOR deploy gate still reads the live receipt (`latest.json`) only.
 - The release candidate also runs in HISTOR's production scanner; the maintainer publishes to npm.
 - Releases are batched. Fixes land under `## Unreleased` in the CHANGELOG and ship together, at most about once a
   week; a security fix for a reported bypass may ship on its own. Three npm versions in four days (0.23.0 → 0.25.0)
