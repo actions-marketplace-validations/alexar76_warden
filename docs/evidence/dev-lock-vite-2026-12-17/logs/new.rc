@@ -1,0 +1,7 @@
+install rc=0
+vite 8.3.8, vitest 5.0.5, rolldown 1.2.19
+typecheck rc=0
+build rc=0
+test rc=0
+redteam rc=0
+2026-12-17T07:12:38Z
