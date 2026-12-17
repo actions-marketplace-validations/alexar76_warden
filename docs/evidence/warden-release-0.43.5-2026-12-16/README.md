@@ -4,8 +4,9 @@ Supersedes the [15 December candidate](../warden-release-0.43.5-2026-12-15/READM
 and `main` now also carries the agent-skills work (`scan` reads skills, keeps them in `warden.lock.json`, prints
 notes on their text). Hashes and counts: `release-metadata.json`.
 
-**State: built, checked, and passed by MOMUS as a candidate (receipt valid until 2026-12-18 03:32 UTC). Not
-published: that needs the owner.**
+**State: published to npm by the owner on 2026-12-16 at 07:07 UTC, inside the validity of the MOMUS candidate
+receipt. The registry serves the tarball recorded here. Left: the GitHub mirror, the tag `v0.43.5`, the Marketplace
+tick on the new release.**
 
 This is the second build of the day. The first (commit `f93ce378e`, build digest `ea35ae80…`, tarball sha256
 `607a665f…`) also passed MOMUS, and was replaced after a second look at the release found three things: the README
@@ -39,25 +40,24 @@ one-megabyte adversarial inputs take at most 120 ms in the five skill indicators
 | Run | `skopos-warden-quality candidate`, unit `warden-release-quality-0435d-prod-20261216T0603`, run `20261216T060311`, exit 0 |
 | Result | **passed**, `zero-regressions-v1`. development 8,244 / 362, holdout 24 / 24, candidates 19: 0 missed, 0 false positives, 0 incomplete. Behaviour 72 / 72. Discovery complete. |
 | Receipt | `quality/candidate-signed.json`; WARDEN `checkEvidence` accepts it for build `4f02cb19…` (`quality/checkEvidence.log`), and `node scripts/check-quality-gate.mjs --accept-candidate` in the built tree prints `MOMUS release gate passed: 20261216T060311`. Expires 2026-12-18 03:32 UTC. |
-| Authorize / live | Not run. HISTOR keeps its vendored WARDEN; `latest.json` (live) still names build `18221b00…`. |
+| Authorize / live | Not run on 16 December. Done on 17 December with an image rebuilt FROM the then-live HISTOR (`sha256:2f76be25…`, candidate run `20261217T044036`): HISTOR's scanner runs 0.43.5 since 05:58:47 UTC and `latest.json` (live) names build `4f02cb19…`. Record: `artifacts/histor-warden-0435-2026-12-17/`. |
 
 Earlier runs the same morning, for the first build `ea35ae80…`: `20261216T043308` failed on the provider, not on a
 rule (1,494 of 8,606 development cases incomplete, each `classifier answered HTTP 402` from `api.deepseek.com`,
 because the account's balance had run out; 0 missed and 0 false positives in what was inspected); after the owner
 restored the balance, `20261216T053235` passed with nothing else changed.
 
-## npm: NOT PUBLISHED
+## npm: published 2026-12-16 07:07 UTC
 
-Needs the owner: the weekly rule dates 0.43.5 2026-12-25, so an earlier date is an override as for 0.43.4 (after
-2026-12-18 03:32 UTC the candidate run has to be repeated), and an `npm login` or a token on the publishing machine.
-Then publish the checked tarball:
+The owner published the checked tarball from this folder (the weekly rule dated 0.43.5 2026-12-25; publishing on
+16 December was his decision). Read from the registry without a login:
 
-    cd aicom/warden/docs/evidence/warden-release-0.43.5-2026-12-16
-    shasum -a 256 -c tarball.sha256
-    npm publish aimarket-warden-0.43.5.tgz --access public
-    npm view @aimarket/warden@0.43.5 dist.shasum dist.integrity
-
-The two values must equal `npmShasum` and `integrity` in `release-metadata.json`.
+| | |
+|---|---|
+| `dist-tags.latest` | `0.43.5`, `time` 2026-12-16T07:07:12Z |
+| `dist.shasum`, `dist.integrity` | equal `npmShasum` and `integrity` in `release-metadata.json` |
+| Served tarball | sha256 `c891fea9…`, the tarball of this folder (the tarball URL answered 404 for about two minutes after the version record appeared, then 200) |
+| From the registry in an empty folder | `npx -y @aimarket/warden@0.43.5 scan --project --lock … --update-lock` exits 0 and writes a skill into the lock; after the skill file changes the same scan prints `SKILL_DRIFT` and exits 1; `scan --help` names skills; the installed package has no dependencies |
 
 To repeat the candidate run after the receipt expires (`candidate.rc` holds the exit code):
 

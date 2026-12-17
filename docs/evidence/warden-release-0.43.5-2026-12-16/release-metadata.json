@@ -40,7 +40,14 @@
     "earlierBuildSameDay": "commit f93ce378e, build ea35ae80..., tarball sha256 607a665f...: run 20261216T043308 failed on DeepSeek HTTP 402 (balance), run 20261216T053235 passed; replaced by this build, do not publish it"
   },
   "npm": {
-    "published": false
+    "published": true,
+    "publishedAt": "2026-12-16T07:07:12Z",
+    "publishedBy": "the owner, from this folder (npm publish aimarket-warden-0.43.5.tgz --access public)",
+    "registryShasum": "d9ac9396f8abab544b6edf2d8916d693fe3e35c4",
+    "registryIntegrity": "sha512-WmQ8qx4Ky2KSn+OCyOmzT7qdonaLU3YRT073S/ePcsbTSCXmqPrUqsD1/lCZyiTAyLaLKYaMtiD2mV4h23wRmw==",
+    "registryTarballSha256": "c891fea921a13ca71880d6b8fc62ae8c2073e614969c603f17c477e0773acd2f",
+    "checked": "read from registry.npmjs.org without a login at 07:07 and 07:09 UTC: dist.shasum, dist.integrity and the sha256 of the served tarball equal this record; dist-tags.latest is 0.43.5; npx -y @aimarket/warden@0.43.5 in an empty folder locks a skill (exit 0) and blocks it after a change (exit 1); the installed package has no dependencies",
+    "note": "the weekly rule dated 0.43.5 2026-12-25; publishing on 2026-12-16 was the owner's decision"
   },
   "qualityGate": "check-quality-gate.mjs --accept-candidate (check:quality:publish) accepts a signed candidate.json for the exact digest; deploy gate stays latest.json only"
 }
